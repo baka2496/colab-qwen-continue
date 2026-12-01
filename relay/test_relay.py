@@ -81,5 +81,15 @@ try:
 finally:
     proc.terminate()
 
+# 7. 自動附加的設定（關掉長時間思考）：沒寫的補上、請求自己寫的不蓋掉、不是 JSON 不動
+os.environ["RELAY_EXTRA_BODY"] = '{"think": false}'
+sys.path.insert(0, HERE)
+import relay  # noqa: E402
+a = json.loads(relay.add_extra(b'{"model":"x","messages":[]}'))
+b = json.loads(relay.add_extra(b'{"model":"x","think":true}'))
+check("自動加上 think=false", a.get("think") is False and a["model"] == "x", str(a))
+check("請求自己寫的值不被蓋掉", b.get("think") is True, str(b))
+check("不是 JSON 原封不動", relay.add_extra(b"not json") == b"not json")
+
 print(f"{sum(results)}/{len(results)}", "全部通過" if all(results) else "有失敗")
 sys.exit(0 if all(results) else 1)

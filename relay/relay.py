@@ -33,6 +33,9 @@ COLAB_PAGE = _CFG.get("colab_page", "https://colab.research.google.com/")
 NO_BROWSER = os.environ.get("RELAY_NO_BROWSER") == "1"
 OPEN_PAGE_EVERY = 15 * 60  # 斷線時最多每 15 分鐘幫你開一次 Colab 網頁
 LOG = os.environ.get("RELAY_LOG", os.path.join(HERE, "relay.log"))  # 測試時寫到別處，不弄髒正式紀錄
+# 每次聊天請求都自動加上的設定（例如關掉模型的長時間思考）。Continue 那邊不用改。
+EXTRA_BODY = json.loads(os.environ["RELAY_EXTRA_BODY"]) if os.environ.get("RELAY_EXTRA_BODY") \
+    else _CFG.get("extra_body", {})
 
 URL_RE = re.compile(r"COLAB_QWEN_URL=(https://[a-z0-9\-]+\.trycloudflare\.com/v1)")
 KEY_RE = re.compile(r"COLAB_QWEN_KEY=([A-Za-z0-9_\-]{16,})")
@@ -107,6 +110,19 @@ def read_endpoint(force=False):
         return _state["url"], _state["key"]
 
 
+def add_extra(body):
+    """把 EXTRA_BODY 加進請求；請求自己有寫的值優先。不是 JSON 就原封不動。"""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return body
+    if not isinstance(data, dict):
+        return body
+    for k, v in EXTRA_BODY.items():
+        data.setdefault(k, v)
+    return json.dumps(data, ensure_ascii=False).encode("utf-8")
+
+
 def open_colab_page():
     now = time.time()
     with _lock:
@@ -161,6 +177,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(404, {"error": {"message": "只轉接 /v1"}})
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(n) if n else None
+        if body and EXTRA_BODY and self.path.startswith("/v1/chat/completions"):
+            body = add_extra(body)
 
         resp = conn = None
         why = "還沒讀到 Colab 網址"
