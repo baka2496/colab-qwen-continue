@@ -27,10 +27,19 @@ def post(path="/v1/chat/completions"):
 
 nb_path = os.path.join(tempfile.mkdtemp(), "nb.ipynb")
 json.dump(notebook("還沒有網址"), open(nb_path, "w", encoding="utf-8"))
-env = dict(os.environ, RELAY_PORT=str(PORT), RELAY_NOTEBOOK=nb_path, RELAY_NO_BROWSER="1")
+env = dict(os.environ, RELAY_PORT=str(PORT), RELAY_NOTEBOOK=nb_path, RELAY_NO_BROWSER="1",
+           RELAY_LOG=os.path.join(os.path.dirname(nb_path), "relay.log"))
 proc = subprocess.Popen([sys.executable, os.path.join(HERE, "relay.py")], env=env)
 try:
     time.sleep(1.5)
+    # 0. 同一個 port 只能有一份轉接站（Windows 上曾經同時跑兩份）
+    second = subprocess.Popen([sys.executable, os.path.join(HERE, "relay.py")], env=env)
+    try:
+        second.wait(timeout=10)
+        check("第二份會自己結束", True)
+    except subprocess.TimeoutExpired:
+        second.terminate()
+        check("第二份會自己結束", False, "兩份同時在跑")
     # 1. 筆記本裡還沒有網址 → 回 503 + 中文說明
     code, body = post()
     check("沒有網址時回中文提示", code == 503 and "Colab 斷線了" in body, f"{code}")

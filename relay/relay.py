@@ -32,7 +32,7 @@ NOTEBOOK = os.environ.get("RELAY_NOTEBOOK", _CFG.get("notebook", ""))
 COLAB_PAGE = _CFG.get("colab_page", "https://colab.research.google.com/")
 NO_BROWSER = os.environ.get("RELAY_NO_BROWSER") == "1"
 OPEN_PAGE_EVERY = 15 * 60  # 斷線時最多每 15 分鐘幫你開一次 Colab 網頁
-LOG = os.path.join(HERE, "relay.log")
+LOG = os.environ.get("RELAY_LOG", os.path.join(HERE, "relay.log"))  # 測試時寫到別處，不弄髒正式紀錄
 
 URL_RE = re.compile(r"COLAB_QWEN_URL=(https://[a-z0-9\-]+\.trycloudflare\.com/v1)")
 KEY_RE = re.compile(r"COLAB_QWEN_KEY=([A-Za-z0-9_\-]{16,})")
@@ -175,9 +175,21 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = _handle
 
 
+class SingleServer(ThreadingHTTPServer):
+    # Windows 上「可重複使用位址」會讓兩份轉接站搶同一個 port 都成功，所以關掉並改成獨占
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        import socket
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main():
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+        server = SingleServer(("127.0.0.1", PORT), Handler)
     except OSError:
         log("已經有一份在執行，這份不啟動")
         return
