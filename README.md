@@ -58,9 +58,29 @@ Continue 會顯示中文提示，轉接站也會自動幫你打開 Colab 網頁�
 
 GitHub 上的 CI 會自動跑前兩個加語法檢查。
 
+## 跟相似專案的差別
+
+在 Colab 跑 Ollama 再接到編輯器，已經有人做過，例如
+[colab-agent](https://github.com/ManShingYip/colab-agent)（有權杖保護、支援 Continue，設計很完整）和
+[jhopan/colab-ollama](https://github.com/jhopan/colab-ollama)。這個專案的不同點是：
+
+- Colab 重開後**完全不用手動貼新網址**：電腦上的轉接站自己從雲端硬碟同步的筆記本讀出來；
+  編輯器永遠連同一個本機位址。
+- 處理常見的失敗：回答超過 100 秒的保活、Cloudflare 429 自動重試、沒分到 GPU 時直接停下來。
+- 附免費搜尋＋分段讀網頁工具（這部分網路上也有很多現成的，例如 free-search-mcp、websearch-mcp）。
+
+如果你需要多台機器、多個端點的管理，colab-agent 會比較適合。
+
 ## 已知限制
+
+- Colab 的使用條款對「把 Colab 當遠端伺服器用」有限制（有其他專案提到只有付費版允許，**未確認**），
+  使用前請自己看一下 Colab 最新條款。
 
 - 免費搜尋引擎常被限流，偶爾會搜不到（會自動重試最多 3 輪）。
 - 這版 `ddgs` 把 bing、google、yandex 停用了，目前主要靠 yahoo＋自動選擇。
 - T4 上 17 GB 的模型放不完全，回答一題常要 1～3 分鐘，搜尋＋讀網頁要更久。
 - Colab 筆記本的輸出裡會有網址和密碼（轉接站靠它讀取），筆記本不要分享給別人。
+
+## 授權
+
+MIT，見 [LICENSE](LICENSE)。
