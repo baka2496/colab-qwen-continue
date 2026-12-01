@@ -1,0 +1,10 @@
+# 個人設定與執行紀錄（裡面有筆記本位置、可能有網址）
+relay/relay_config.json
+relay/relay.log
+.env
+# Colab 筆記本的輸出裡有密碼，絕對不上傳
+*.ipynb
+# 產生出來的檔案
+colab/colab_cell.txt
+__pycache__/
+.venv/

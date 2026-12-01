@@ -1,0 +1,164 @@
+# 在 Colab 執行：重開 Ollama（加大上下文）→ 密碼門 proxy（port 8096）→ Cloudflare 免費通道
+# 外面只能連到 8096，而且要帶正確密碼（Authorization: Bearer <KEY>）才會轉給 Ollama（8095）。
+import os, re, secrets, subprocess, time, urllib.error, urllib.request
+
+PROXY = r'''
+import asyncio, json, os, aiohttp
+from aiohttp import web
+KEY = os.environ['PROXY_KEY']
+UP = 'http://127.0.0.1:8095'
+CT = 'application/json'
+
+
+async def stream_with_keepalive(req, body):
+    # Cloudflare 免費通道 100 秒沒資料就斷（524）。先回 200，模型還沒吐字前每 15 秒送 SSE 註解行保活。
+    resp = web.StreamResponse(status=200, headers={'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache'})
+    await resp.prepare(req)
+    q = asyncio.Queue()
+
+    async def pump():
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None)) as s:
+                async with s.post(UP + req.rel_url.path_qs, data=body, headers={'Content-Type': CT}) as r:
+                    if r.status != 200:
+                        await q.put(('err', (await r.read()).decode('utf-8', 'replace')))
+                        return
+                    async for chunk in r.content.iter_any():
+                        await q.put(('data', chunk))
+            await q.put(('end', None))
+        except Exception as e:
+            await q.put(('err', repr(e)))
+
+    task = asyncio.ensure_future(pump())
+    tail = b'\n\n'
+    try:
+        while True:
+            try:
+                kind, val = await asyncio.wait_for(q.get(), 15)
+            except asyncio.TimeoutError:
+                if tail.endswith(b'\n\n'):  # 只在完整事件之間插入，不切斷半個事件
+                    await resp.write(b': keepalive\n\n')
+                continue
+            if kind == 'end':
+                break
+            if kind == 'err':
+                await resp.write(b'data: ' + json.dumps({'error': {'message': val}}).encode() + b'\n\n')
+                break
+            await resp.write(val)
+            tail = (tail + val)[-2:]
+    finally:
+        task.cancel()
+    await resp.write_eof()
+    return resp
+
+
+async def handle(req):
+    if req.headers.get('Authorization', '') != 'Bearer ' + KEY:
+        return web.Response(status=401, text='unauthorized')
+    body = await req.read()
+    if req.method == 'POST':
+        try:
+            if json.loads(body or b'{}').get('stream'):
+                return await stream_with_keepalive(req, body)
+        except ValueError:
+            pass
+    timeout = aiohttp.ClientTimeout(total=None)
+    async with aiohttp.ClientSession(timeout=timeout) as s:
+        async with s.request(req.method, UP + req.rel_url.path_qs, data=body,
+                             headers={'Content-Type': req.headers.get('Content-Type', 'application/json')}) as r:
+            resp = web.StreamResponse(status=r.status,
+                                      headers={'Content-Type': r.headers.get('Content-Type', 'application/json')})
+            await resp.prepare(req)
+            async for chunk in r.content.iter_any():
+                await resp.write(chunk)
+            await resp.write_eof()
+            return resp
+
+app = web.Application(client_max_size=50 * 1024 ** 2)
+app.router.add_route('*', '/{p:.*}', handle)
+web.run_app(app, host='127.0.0.1', port=8096)
+'''
+
+CTX = '16384'  # Ollama 預設只有 4096，寫程式太短；T4 上再大會更慢
+MODEL = 'huihui_ai/Qwen3.8-abliterated'
+t0 = time.time()
+
+# 先確認有分到 GPU；沒有的話模型會慢到不能用，直接停下來
+if subprocess.run('nvidia-smi -L', shell=True, capture_output=True).returncode != 0:
+    raise SystemExit('這次 Colab 沒有分到 GPU（只有 CPU，會慢到不能用）。\n'
+                     '請按上方「執行階段」→「中斷連線並刪除執行階段」，等幾分鐘再按「全部執行」。')
+
+# 0. 沒裝 Ollama 就先裝（Colab 重開後會不見）
+if subprocess.run('command -v ollama', shell=True, capture_output=True).returncode != 0:
+    subprocess.run('apt-get -qq install -y zstd >/dev/null 2>&1; '
+                   'curl -fsSL https://ollama.com/install.sh | sh >/content/install.log 2>&1', shell=True)
+
+# 1. 重開 Ollama，讓上下文長度生效
+os.environ['OLLAMA_HOST'] = '127.0.0.1:8095'
+subprocess.run('pkill -f "ollama serve"', shell=True)
+time.sleep(3)
+subprocess.Popen(['ollama', 'serve'], env=dict(os.environ, OLLAMA_CONTEXT_LENGTH=CTX, OLLAMA_KEEP_ALIVE='-1'),
+                 stdout=open('/content/ollama.log', 'w'), stderr=subprocess.STDOUT)
+time.sleep(5)
+pull = subprocess.run(['ollama', 'pull', MODEL], capture_output=True)  # 已下載過會很快
+print('下載模型:', 'OK' if pull.returncode == 0 else pull.stdout.decode('utf-8', 'replace')[-300:])
+# 先把模型載進記憶體（第一次要 1～2 分鐘），之後一直留著，VS Code 第一次問就不用等載入
+t1 = time.time()
+try:
+    urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8095/api/generate', data=(
+        '{"model":"%s","keep_alive":-1}' % MODEL).encode(), headers={'Content-Type': 'application/json'}), timeout=900)
+    print('模型載入: OK，花了', round(time.time() - t1), '秒')
+except Exception as e:
+    print('模型載入失敗:', e)
+
+# 2. 密碼門
+open('/content/proxy.py', 'w').write(PROXY)
+key = 'sk-' + secrets.token_urlsafe(24)
+subprocess.run('pkill -f /content/proxy.py', shell=True)
+subprocess.Popen(['python', '/content/proxy.py'], env=dict(os.environ, PROXY_KEY=key),
+                 stdout=open('/content/proxy.log', 'w'), stderr=subprocess.STDOUT)
+
+# 3. Cloudflare 免費通道（官方 GitHub 下載）
+if not os.path.exists('/content/cloudflared'):
+    subprocess.run('wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/'
+                   'cloudflared-linux-amd64 -O /content/cloudflared && chmod +x /content/cloudflared',
+                   shell=True, check=True)
+url = None
+for attempt in range(1, 7):  # Cloudflare 有時會回 429（太多人在申請），等一下再試
+    subprocess.run('pkill -f "cloudflared tunnel"', shell=True)
+    subprocess.Popen(['/content/cloudflared', 'tunnel', '--url', 'http://127.0.0.1:8096', '--no-autoupdate'],
+                     stdout=open('/content/cf.log', 'w'), stderr=subprocess.STDOUT)
+    for _ in range(40):
+        time.sleep(1)
+        log = open('/content/cf.log').read()
+        m = re.search(r'https://[a-z0-9-]+\.trycloudflare\.com', log)
+        if m or 'provisioning failed' in log:
+            break
+    if m:
+        url = m.group(0)
+        break
+    print(f'通道第 {attempt} 次申請失敗（{log.strip().splitlines()[-1][:80] if log.strip() else "沒回應"}），{20 * attempt} 秒後重試')
+    time.sleep(20 * attempt)
+
+
+# 4. 自我檢查：對的密碼要 200、錯的密碼要 401
+def status(k):
+    try:
+        req = urllib.request.Request('http://127.0.0.1:8096/v1/models', headers={'Authorization': 'Bearer ' + k})
+        return urllib.request.urlopen(req, timeout=10).status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception as e:
+        return repr(e)
+
+
+time.sleep(3)
+gpu = subprocess.run('nvidia-smi --query-gpu=name,memory.total --format=csv,noheader', shell=True,
+                     capture_output=True).stdout.decode('utf-8', 'replace').strip()
+print('對的密碼:', status(key), '| 錯的密碼:', status('wrong'), '| 上下文:', CTX, '| GPU:', gpu,
+      '| 花了', round(time.time() - t0), '秒')
+print('URL', url)
+print('KEY', key)
+print('\n電腦上的自動轉接站會自己讀到下面這行（筆記本自動存檔後約 1 分鐘內），不用手動貼：' if url else
+      '\n通道沒建好，請再按一次這格的執行鍵：')
+print("[IO.File]::WriteAllText(\"$HOME\\.continue\\.env\", \"COLAB_QWEN_URL=%s/v1`nCOLAB_QWEN_KEY=%s`n\")" % (url, key))

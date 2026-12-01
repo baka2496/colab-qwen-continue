@@ -1,0 +1,3 @@
+# 上網搜尋工具（web-search）需要；轉接站（relay）只用 Python 內建功能
+ddgs==9.16.1
+mcp==2.3.0

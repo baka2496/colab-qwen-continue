@@ -1,0 +1,60 @@
+"""轉接站自動測試：python test_relay.py（不需要 Colab 開著）"""
+import json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PORT = 18097
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append(ok)
+    print(("通過 " if ok else "失敗 ") + name + (f"（{detail}）" if detail else ""))
+
+
+def notebook(*outputs):
+    return {"cells": [{"cell_type": "code", "outputs": [{"output_type": "stream", "text": o}]} for o in outputs]}
+
+
+def post(path="/v1/chat/completions"):
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data=b'{"model":"x","messages":[]}',
+                                 headers={"Content-Type": "application/json"})
+    try:
+        r = urllib.request.urlopen(req, timeout=60)
+        return r.status, r.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8")
+
+
+nb_path = os.path.join(tempfile.mkdtemp(), "nb.ipynb")
+json.dump(notebook("還沒有網址"), open(nb_path, "w", encoding="utf-8"))
+env = dict(os.environ, RELAY_PORT=str(PORT), RELAY_NOTEBOOK=nb_path, RELAY_NO_BROWSER="1")
+proc = subprocess.Popen([sys.executable, os.path.join(HERE, "relay.py")], env=env)
+try:
+    time.sleep(1.5)
+    # 1. 筆記本裡還沒有網址 → 回 503 + 中文說明
+    code, body = post()
+    check("沒有網址時回中文提示", code == 503 and "Colab 斷線了" in body, f"{code}")
+
+    # 2. 讀「最後一次」的網址和密碼（舊的輸出不能被拿來用）
+    json.dump(notebook(
+        'COLAB_QWEN_URL=https://old-dead-one.trycloudflare.com/v1`nCOLAB_QWEN_KEY=sk-OLDOLDOLDOLDOLDOLD`n',
+        'COLAB_QWEN_URL=None/v1`nCOLAB_QWEN_KEY=sk-NONENONENONENONE`n',
+        'COLAB_QWEN_URL=https://this-tunnel-does-not-exist-xyz.trycloudflare.com/v1`nCOLAB_QWEN_KEY=sk-NEWNEWNEWNEWNEWNEW`n'),
+        open(nb_path, "w", encoding="utf-8"))
+    time.sleep(0.2)
+    st = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/status").read())
+    check("讀到最新網址", st["colab_host"] == "this-tunnel-does-not-exist-xyz.trycloudflare.com", st["colab_host"])
+
+    # 3. 網址已失效 → 不會卡住，回 503 中文提示
+    t = time.time()
+    code, body = post()
+    check("網址失效時回中文提示", code == 503 and "連不上" in body, f"{code}，{round(time.time() - t, 1)} 秒")
+
+    # 4. 不是 /v1 的路徑不轉接
+    code, _ = post("/other")
+    check("只轉接 /v1", code == 404, str(code))
+finally:
+    proc.terminate()
+
+print(f"{sum(results)}/{len(results)}", "全部通過" if all(results) else "有失敗")
+sys.exit(0 if all(results) else 1)

@@ -1,0 +1,23 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: 語法檢查
+        run: python -m py_compile relay/relay.py colab/colab_tunnel_setup.py web-search/web_search_server.py
+      - name: Colab 那格可以正確打包
+        run: python colab/build_cell.py
+      - name: 轉接站離線測試
+        run: python relay/test_relay.py
+      - name: 檢查沒有把密碼或個人設定放進來
+        run: python tools/check_no_secrets.py
+      - name: PowerShell 腳本要帶 BOM（不然中文會亂碼）
+        run: python tools/check_ps1_bom.py

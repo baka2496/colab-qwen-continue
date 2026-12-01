@@ -1,0 +1,28 @@
+# 放到 ~/.continue/config.yaml。把 <專案資料夾> 和 <venv> 換成你電腦上的路徑。
+name: Local Config
+version: 1.0.0
+schema: v1
+models:
+  - name: Qwen3.8 無審查（Colab）
+    provider: openai
+    model: huihui_ai/Qwen3.8-abliterated
+    # 固定連電腦上的轉接站（relay/relay.py），它會自己找到 Colab 最新的網址和密碼
+    apiBase: http://127.0.0.1:8097/v1
+    apiKey: local-relay
+    contextLength: 16384
+    roles:
+      - chat
+      - edit
+      - apply
+    capabilities:
+      - tool_use
+
+mcpServers:
+  # 免費上網搜尋＋讀網頁（不用帳號、不用 API key）。Continue 內建的 search_web 連的伺服器已失效。
+  - name: 上網搜尋
+    command: <venv>\Scripts\python.exe
+    args:
+      - <專案資料夾>\web-search\web_search_server.py
+
+rules:
+  - 需要上網查資料時，一律用 web_search 工具；不要用 search_web（那個已經壞了）。要看網頁內容時一律用 read_webpage，絕對不要用 fetch_url_content（它會把整頁塞進來，超過記憶上限就會出錯）。read_webpage 一次給約 3000 字，通常讀第一段就夠，真的需要才讀下一段。回答時附上資料來源網址。
