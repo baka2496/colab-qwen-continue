@@ -152,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
         open_colab_page()
         self._send_json(503, {"error": {
             "message": "Colab 斷線了（" + why + "）。已幫你打開 Colab 網頁：按「重新連線」，"
-                       "再按「全部執行」，等大約 4 分鐘後重送訊息即可，設定不用改。",
+                       "再按「全部執行」，等大約 5～8 分鐘後重送訊息即可，設定不用改。",
             "type": "colab_offline"}})
 
     def _forward(self, url, key, body):
@@ -200,6 +200,10 @@ class Handler(BaseHTTPRequestHandler):
                     resp = None
                     continue
             break
+        if resp is not None and resp.status in (401, 502, 503, 530):  # 重讀後還是一樣 → Colab 真的關了
+            resp.read()
+            conn.close()
+            resp = None
         if resp is None:
             return self._offline(why)
 
