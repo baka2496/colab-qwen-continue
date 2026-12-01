@@ -12,7 +12,7 @@ PATTERNS = {
     "GitHub 權杖": r"gh[pousr]_[A-Za-z0-9]{20,}",
 }
 # 測試裡故意寫的假網址
-FAKE_TUNNELS = {"old-dead-one", "this-tunnel-does-not-exist-xyz"}
+FAKE_TUNNELS = {"old-dead-one", "this-tunnel-does-not-exist-xyz", "renamed-notebook-xyz"}
 
 files = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=ROOT,
                        capture_output=True, text=True, check=True).stdout.split()

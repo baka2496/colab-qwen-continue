@@ -7,7 +7,8 @@
   Google 雲端硬碟同步下來的筆記本檔裡，讀出最新的網址和密碼。
 - **有密碼門**：外面一定要帶正確密碼才連得到模型。
 - **回答慢也不會斷**：Cloudflare 免費通道 100 秒沒資料就會斷，Colab 端每 15 秒送一次保活訊號。
-- **自動處理常見狀況**：Cloudflare 回「太多人申請」(429) 會自動等一下重試；沒分到 GPU 會直接停下來告訴你。
+- **自動處理常見狀況**：Cloudflare 回「太多人申請」(429) 會自動等一下重試；沒分到 GPU 會自動刪掉那台
+  CPU 執行階段，你只要再按一次「全部執行」。
 - **免費上網搜尋＋讀網頁**：不用帳號、不用 API key。讀網頁一次只給約 3000 字正文，避免塞爆模型的記憶。
 
 ## 架構
@@ -38,7 +39,8 @@ Colab：密碼門（8096）→ Ollama（8095）→ 模型（GPU）
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
-   然後打開 `relay/relay_config.json`，填你的筆記本路徑和 Colab 網址。
+   然後打開 `relay/relay_config.json`，填雲端硬碟裡「Colab Notebooks」資料夾的路徑和 Colab 網址。
+   （填資料夾就好：筆記本改名、另存一份都會自動找最近有網址的那份。）
 3. **Continue**：把 `continue/config.example.yaml` 複製成 `~/.continue/config.yaml`，把裡面的路徑換掉。
 
 ## Colab 斷線時

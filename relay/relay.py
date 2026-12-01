@@ -49,30 +49,61 @@ def log(msg):
         pass
 
 
+_cache = {}  # 筆記本路徑 → (修改時間, 網址, 密碼)
+
+
+def _parse_notebook(path, mtime):
+    hit = _cache.get(path)
+    if hit and hit[0] == mtime:
+        return hit[1], hit[2]
+    url = key = None
+    try:
+        with open(path, encoding="utf-8") as f:
+            nb = json.load(f)
+        text = ""
+        for cell in nb.get("cells", []):
+            for out in cell.get("outputs", []):
+                t = out.get("text", "")
+                text += "".join(t) if isinstance(t, list) else str(t)
+        urls, keys = URL_RE.findall(text), KEY_RE.findall(text)
+        if urls and keys:
+            url, key = urls[-1], keys[-1]
+    except (OSError, ValueError) as e:
+        log(f"讀筆記本失敗：{e}")
+    _cache[path] = (mtime, url, key)
+    return url, key
+
+
+def _candidates():
+    """筆記本可能被改名，所以看整個資料夾（設定可以填資料夾或任一份筆記本），最近改過的排前面。"""
+    folder = NOTEBOOK if os.path.isdir(NOTEBOOK) else os.path.dirname(NOTEBOOK)
+    files = []
+    try:
+        for name in os.listdir(folder):
+            if name.lower().endswith(".ipynb"):
+                p = os.path.join(folder, name)
+                files.append((os.path.getmtime(p), p))
+    except OSError:
+        pass
+    files.sort(reverse=True)
+    return files
+
+
 def read_endpoint(force=False):
-    """從筆記本檔讀出最新的網址和密碼（檔案有變才重讀）。"""
+    """從雲端硬碟的筆記本讀出最新的網址和密碼（檔案有變才重讀）。
+
+    找「最近改過、而且裡面有網址」的那一份，所以筆記本改名、複製一份新的也能自動跟上。
+    """
     with _lock:
-        try:
-            mtime = os.path.getmtime(NOTEBOOK)
-        except OSError:
-            return _state["url"], _state["key"]
-        if force or mtime != _state["mtime"]:
-            try:
-                with open(NOTEBOOK, encoding="utf-8") as f:
-                    nb = json.load(f)
-                text = ""
-                for cell in nb.get("cells", []):
-                    for out in cell.get("outputs", []):
-                        t = out.get("text", "")
-                        text += "".join(t) if isinstance(t, list) else str(t)
-                urls, keys = URL_RE.findall(text), KEY_RE.findall(text)
-                if urls and keys:
-                    if urls[-1] != _state["url"]:
-                        log(f"讀到新網址：{urlsplit(urls[-1]).hostname}")
-                    _state["url"], _state["key"] = urls[-1], keys[-1]
-                _state["mtime"] = mtime
-            except (OSError, ValueError) as e:
-                log(f"讀筆記本失敗：{e}")
+        if force:
+            _cache.clear()
+        for mtime, path in _candidates():
+            url, key = _parse_notebook(path, mtime)
+            if url and key:
+                if url != _state["url"]:
+                    log(f"讀到新網址：{urlsplit(url).hostname}（{os.path.basename(path)}）")
+                _state["url"], _state["key"] = url, key
+                break
         return _state["url"], _state["key"]
 
 

@@ -85,8 +85,14 @@ t0 = time.time()
 
 # 先確認有分到 GPU；沒有的話模型會慢到不能用，直接停下來
 if subprocess.run('nvidia-smi -L', shell=True, capture_output=True).returncode != 0:
-    raise SystemExit('這次 Colab 沒有分到 GPU（只有 CPU，會慢到不能用）。\n'
-                     '請按上方「執行階段」→「中斷連線並刪除執行階段」，等幾分鐘再按「全部執行」。')
+    print('這次 Colab 沒有分到 GPU（只有 CPU，會慢到不能用）。\n'
+          '已經自動幫你刪掉這台 CPU 執行階段；等 1～2 分鐘，直接再按一次「全部執行」就好。', flush=True)
+    try:  # 自動「中斷連線並刪除執行階段」，省掉你自己點選單
+        from google.colab import runtime
+        runtime.unassign()
+    except Exception:
+        pass
+    raise SystemExit('（如果沒有自動斷線：上方「執行階段」→「中斷連線並刪除執行階段」，再按「全部執行」）')
 
 # 0. 沒裝 Ollama 就先裝（Colab 重開後會不見）
 if subprocess.run('command -v ollama', shell=True, capture_output=True).returncode != 0:

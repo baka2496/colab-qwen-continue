@@ -62,6 +62,22 @@ try:
     # 4. 不是 /v1 的路徑不轉接
     code, _ = post("/other")
     check("只轉接 /v1", code == 404, str(code))
+
+    # 5. 筆記本被改名（真的發生過：Untitled0 → Qwen）→ 一樣讀得到新網址
+    folder = os.path.dirname(nb_path)
+    time.sleep(1.1)
+    json.dump(notebook('COLAB_QWEN_URL=https://renamed-notebook-xyz.trycloudflare.com/v1`n'
+                       'COLAB_QWEN_KEY=sk-RENAMEDRENAMED`n'),
+              open(os.path.join(folder, "Qwen.ipynb"), "w", encoding="utf-8"))
+    os.remove(nb_path)
+    st = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/status").read())
+    check("筆記本改名後還是讀得到", st["colab_host"] == "renamed-notebook-xyz.trycloudflare.com", st["colab_host"])
+
+    # 6. 資料夾裡另一份比較新、但沒有網址的筆記本，不能蓋掉
+    time.sleep(1.1)
+    json.dump(notebook("別的筆記本"), open(os.path.join(folder, "other.ipynb"), "w", encoding="utf-8"))
+    st = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/status").read())
+    check("別的新筆記本不會蓋掉網址", st["colab_host"] == "renamed-notebook-xyz.trycloudflare.com", st["colab_host"])
 finally:
     proc.terminate()
 
