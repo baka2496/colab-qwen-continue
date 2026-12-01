@@ -33,8 +33,13 @@ Colab：密碼門（8096）→ Ollama（8095）→ 模型（GPU）
 
 ## 安裝
 
-1. **Colab 端**：`python colab/build_cell.py` 產生 `colab/colab_cell.txt`，把整段貼進 Colab 的一格，
+1. **Colab 端**：把下面三行貼進 Colab 的一格（每次執行都會抓 GitHub 上最新版，程式更新後不用重貼），
    執行階段類型選 GPU（T4 以上），按執行。第一次大約 8 分鐘（要下載 17 GB 的模型）。
+   ```python
+   import urllib.request
+   exec(urllib.request.urlopen('https://raw.githubusercontent.com/baka2496/colab-qwen-continue/main/colab/colab_tunnel_setup.py').read().decode('utf-8'))
+   ```
+   （不想連 GitHub 的話：`python colab/build_cell.py` 會產生一整段可直接貼的 `colab/colab_cell.txt`。）
 2. **電腦端**：在專案資料夾執行
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1
