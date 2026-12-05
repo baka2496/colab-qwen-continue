@@ -1,6 +1,6 @@
 # Colab 免費 GPU × VS Code Continue：自動重連＋免費上網
 
-在 Google Colab 的 GPU 上跑大模型（預設 `huihui_ai/Qwen3.8-abliterated`，用 Ollama），
+在 Google Colab 的 GPU 上跑大模型（預設 Qwen4-35B-A3B 無審查版 `eriktonon/qwen4-uncensored:35b-a3b`，用 Ollama），
 在自己電腦的 VS Code 裡用 [Continue](https://www.continue.dev/) 寫程式，而且：
 
 - **Colab 重開不用改設定**：Colab 每次重開，連線網址和密碼都會變。電腦上的「轉接站」會自己去
@@ -34,7 +34,8 @@ Colab：密碼門（8096）→ Ollama（8095）→ 模型（GPU）
 ## 安裝
 
 1. **Colab 端**：把下面三行貼進 Colab 的一格（每次執行都會抓 GitHub 上最新版，程式更新後不用重貼），
-   執行階段類型選 GPU（T4 以上），按執行。第一次大約 8 分鐘（要下載 17 GB 的模型）。
+   執行階段類型選 GPU（T4 以上），按執行。大約 7 分鐘（要下載 37 GB 的模型，Colab 下載很快）。
+   想換模型：在 `import` 那行前面加 `COLAB_MODEL = '模型名稱'`，Continue 設定不用改（Colab 端會自動對應）。
    ```python
    import urllib.request
    exec(urllib.request.urlopen('https://raw.githubusercontent.com/baka2496/colab-qwen-continue/main/colab/colab_tunnel_setup.py').read().decode('utf-8'))
@@ -85,7 +86,9 @@ GitHub 上的 CI 會自動跑前兩個加語法檢查。
 
 - 免費搜尋引擎常被限流，偶爾會搜不到（會自動重試最多 3 輪）。
 - 這版 `ddgs` 把 bing、google、yandex 停用了，目前主要靠 yahoo＋自動選擇。
-- T4 上 17 GB 的模型放不完全，回答一題常要 1～3 分鐘，搜尋＋讀網頁要更久。
+- 2026-12-06 在 T4 實測 Qwen4：每秒約 22 token；Continue 送約 4700 token 的長提示時，約 13 秒出第一個字；每次開機後的第一題要多等約 1 分鐘暖機。
+  舊的 Qwen3.8（17 GB，T4 放不下）每秒只有 1～2 token。
+- Qwen4 中文偶爾會混到簡體字。
 - Colab 筆記本的輸出裡會有網址和密碼（轉接站靠它讀取），筆記本不要分享給別人。
 
 ## 授權

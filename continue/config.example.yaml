@@ -3,9 +3,9 @@ name: Local Config
 version: 1.0.0
 schema: v1
 models:
-  - name: Qwen3.8 無審查（Colab）
+  - name: Qwen4 無審查（Colab）
     provider: openai
-    model: huihui_ai/Qwen3.8-abliterated
+    model: eriktonon/qwen4-uncensored:35b-a3b
     # 固定連電腦上的轉接站（relay/relay.py），它會自己找到 Colab 最新的網址和密碼
     apiBase: http://127.0.0.1:8097/v1
     apiKey: local-relay

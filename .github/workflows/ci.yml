@@ -19,5 +19,7 @@ jobs:
         run: python relay/test_relay.py
       - name: 檢查沒有把密碼或個人設定放進來
         run: python tools/check_no_secrets.py
+      - name: 各處模型名稱一致
+        run: python tools/check_model_consistency.py
       - name: PowerShell 腳本要帶 BOM（不然中文會亂碼）
         run: python tools/check_ps1_bom.py

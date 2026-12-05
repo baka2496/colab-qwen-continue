@@ -87,8 +87,11 @@ web.run_app(app, host='127.0.0.1', port=8096)
 '''
 
 CTX = '16384'  # Ollama 預設只有 4096，寫程式太短；T4 上再大會更慢
+# 預設 Qwen4-35B-A3B 無審查版（37 GB，每次只動用約 30 億參數，T4 上每秒約 22 token）。
 # 要換模型：在 Colab 那格 exec(...) 之前加一行 COLAB_MODEL = '模型名稱'
-MODEL = globals().get('COLAB_MODEL') or os.environ.get('COLAB_MODEL') or 'huihui_ai/Qwen3.8-abliterated'
+# （舊的 Qwen3.8：COLAB_MODEL = 'huihui_ai/Qwen3.8-abliterated'，T4 上每秒只有 1～2 token）
+DEFAULT_MODEL = 'eriktonon/qwen4-uncensored:35b-a3b'
+MODEL = globals().get('COLAB_MODEL') or os.environ.get('COLAB_MODEL') or DEFAULT_MODEL
 t0 = time.time()
 
 # 先確認有分到 GPU；沒有的話模型會慢到不能用，直接停下來

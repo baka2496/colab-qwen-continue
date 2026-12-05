@@ -2,7 +2,7 @@
 import json, sys, time, urllib.request
 
 BASE = "http://127.0.0.1:8097/v1"
-MODEL = "huihui_ai/Qwen3.8-abliterated"
+MODEL = "eriktonon/qwen4-uncensored:35b-a3b"
 ok_all = True
 
 
