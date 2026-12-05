@@ -6,6 +6,7 @@ PROXY = r'''
 import asyncio, json, os, aiohttp
 from aiohttp import web
 KEY = os.environ['PROXY_KEY']
+MODEL = os.environ.get('PROXY_MODEL', '')
 UP = 'http://127.0.0.1:8095'
 CT = 'application/json'
 
@@ -58,10 +59,16 @@ async def handle(req):
     body = await req.read()
     if req.method == 'POST':
         try:
-            if json.loads(body or b'{}').get('stream'):
-                return await stream_with_keepalive(req, body)
+            data = json.loads(body or b'{}')
         except ValueError:
-            pass
+            data = None
+        if isinstance(data, dict):
+            # 不管 VS Code 那邊填哪個模型名稱，一律用 Colab 這次載入的模型；換模型不用改 Continue 設定
+            if MODEL and 'model' in data and data['model'] != MODEL:
+                data['model'] = MODEL
+                body = json.dumps(data, ensure_ascii=False).encode('utf-8')
+            if data.get('stream'):
+                return await stream_with_keepalive(req, body)
     timeout = aiohttp.ClientTimeout(total=None)
     async with aiohttp.ClientSession(timeout=timeout) as s:
         async with s.request(req.method, UP + req.rel_url.path_qs, data=body,
@@ -80,7 +87,8 @@ web.run_app(app, host='127.0.0.1', port=8096)
 '''
 
 CTX = '16384'  # Ollama 預設只有 4096，寫程式太短；T4 上再大會更慢
-MODEL = 'huihui_ai/Qwen3.8-abliterated'
+# 要換模型：在 Colab 那格 exec(...) 之前加一行 COLAB_MODEL = '模型名稱'
+MODEL = globals().get('COLAB_MODEL') or os.environ.get('COLAB_MODEL') or 'huihui_ai/Qwen3.8-abliterated'
 t0 = time.time()
 
 # 先確認有分到 GPU；沒有的話模型會慢到不能用，直接停下來
@@ -106,6 +114,9 @@ time.sleep(3)
 subprocess.Popen(['ollama', 'serve'], env=dict(os.environ, OLLAMA_CONTEXT_LENGTH=CTX, OLLAMA_KEEP_ALIVE='-1'),
                  stdout=open('/content/ollama.log', 'w'), stderr=subprocess.STDOUT)
 time.sleep(5)
+free = subprocess.run('df -h /root | tail -1', shell=True, capture_output=True).stdout.decode().split()
+ram = subprocess.run('free -g | grep Mem', shell=True, capture_output=True).stdout.decode().split()
+print('模型:', MODEL, '| 硬碟剩:', free[3] if len(free) > 3 else '?', '| 記憶體:', (ram[1] + 'G') if len(ram) > 1 else '?', flush=True)
 pull = subprocess.run(['ollama', 'pull', MODEL], capture_output=True)  # 已下載過會很快
 print('下載模型:', 'OK' if pull.returncode == 0 else pull.stdout.decode('utf-8', 'replace')[-300:])
 # 先把模型載進記憶體（第一次要 1～2 分鐘），之後一直留著，VS Code 第一次問就不用等載入
@@ -121,7 +132,7 @@ except Exception as e:
 open('/content/proxy.py', 'w').write(PROXY)
 key = 'sk-' + secrets.token_urlsafe(24)
 subprocess.run('pkill -f /content/proxy.py', shell=True)
-subprocess.Popen(['python', '/content/proxy.py'], env=dict(os.environ, PROXY_KEY=key),
+subprocess.Popen(['python', '/content/proxy.py'], env=dict(os.environ, PROXY_KEY=key, PROXY_MODEL=MODEL),
                  stdout=open('/content/proxy.log', 'w'), stderr=subprocess.STDOUT)
 
 # 3. Cloudflare 免費通道（官方 GitHub 下載）
@@ -161,7 +172,7 @@ def status(k):
 time.sleep(3)
 gpu = subprocess.run('nvidia-smi --query-gpu=name,memory.total --format=csv,noheader', shell=True,
                      capture_output=True).stdout.decode('utf-8', 'replace').strip()
-print('對的密碼:', status(key), '| 錯的密碼:', status('wrong'), '| 上下文:', CTX, '| GPU:', gpu,
+print('模型:', MODEL, '| 對的密碼:', status(key), '| 錯的密碼:', status('wrong'), '| 上下文:', CTX, '| GPU:', gpu,
       '| 花了', round(time.time() - t0), '秒')
 print('URL', url)
 print('KEY', key)
