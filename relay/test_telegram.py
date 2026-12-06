@@ -108,7 +108,7 @@ check("沒有開電腦小視窗", not relay._popup_open.is_set())
 # 8. Colab 斷線／恢復要通知；到提醒時間但 Colab 已關不提醒；關掉提醒後斷線也不通知
 alive = {"v": True}
 relay.colab_alive = lambda url, key: alive["v"]
-relay.read_endpoint = lambda force=False: ("https://fake-tunnel-does-not-exist-xyz.trycloudflare.com/v1", "k")
+relay.read_endpoint = lambda force=False: ("https://this-tunnel-does-not-exist-xyz.trycloudflare.com/v1", "k")
 relay.REMIND_EVERY, relay.PROBE_EVERY = 3600, 300
 relay.set_reminders(True)
 t = time.time()
