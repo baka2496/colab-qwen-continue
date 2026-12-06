@@ -64,10 +64,17 @@ Continue 會顯示中文提示，轉接站也會自動幫你打開 Colab 網頁�
 
 - 最常見的斷線原因是「閒置」：Colab 網頁一段時間沒人動就會斷（2026-12-06 實測約 2 小時，12-07 不到 2 小時就斷），
   VS Code 那邊一直在用也不算。Google 規定要真人在網頁上操作，所以這個專案**不做自動點擊**（等於繞過規定，帳號可能被限制）。
-- **每小時提醒**：Colab 開著的時候，轉接站每 60 分鐘跳一個最上層的小視窗提醒你去點一下 Colab（Colab 已經關了就不跳；
-  10 分鐘沒按會自己關）。不用右下角通知，是因為 Windows 通知整個關掉時會完全看不到。
-  - 開／關：點桌面的「Colab 提醒開關」捷徑（`install.ps1` 會建立），或開 `http://127.0.0.1:8097/remind/toggle`。
-  - 改間隔：`relay/relay_config.json` 加 `"remind_minutes": 45`（設 0 就完全不提醒）。
+- **Telegram 提醒（人不在電腦前也收得到）**：Colab 開著時每 60 分鐘傳「Colab 該點一下了」到你的 Telegram；
+  Colab 斷線會馬上通知（最多晚 5 分鐘），重新連上也會通知。Colab 已經關掉就不傳。設定一次就好：
+  1. Telegram 搜尋 `@BotFather` → 傳 `/newbot` → 照指示取名字，最後會拿到一串 token。
+  2. 在 PowerShell 執行（token 只存在你的 Windows 使用者環境變數，不會寫進任何檔案）：
+     `[Environment]::SetEnvironmentVariable('COLAB_TG_TOKEN', '貼上token', 'User')`
+  3. 重新啟動轉接站（登出再登入，或重新執行 `install.ps1`）。
+  4. 在 Telegram 打開你的機器人按「開始」：第一個傳訊息的人會被綁定，之後只聽你的、只傳給你。
+  - 開關：在 Telegram 傳 `/off` 關掉、`/on` 打開、`/status` 看狀態；電腦上也可以點桌面的「Colab 提醒開關」。
+  - 改間隔：`relay/relay_config.json` 加 `"remind_minutes": 45`（設 0 就不定時提醒）。
+  - 沒設 Telegram 的話，改在電腦跳最上層小視窗（Windows 通知整個關掉時右下角通知會看不到，所以不用它）。
+  - 在手機上打開 Colab 點一下算不算「有人在用」：**未確認**。
 - 卡在「正在連線」超過 3 分鐘：重新整理 Colab 網頁，再按一次「全部執行」（實測 L4 常這樣，重整後馬上連上）。
 - 出現「儲存失敗：筆記本已在這個工作階段外變更」：按取消，重新整理網頁後再執行，不要強制儲存蓋掉別處的版本。
 - T4 一直只給 13 GB 記憶體（會自動刪掉並提示）：可以改用 L4（「執行階段」→「變更執行階段類型」→ L4），L4 實測兩次都給約 52 GB 記憶體，速度也比 T4 快（Ollama 自己量的產生速度：L4 每秒約 35～42 token，T4 約 22）。
@@ -77,13 +84,14 @@ Continue 會顯示中文提示，轉接站也會自動幫你打開 Colab 網頁�
 | 指令 | 內容 | 需要 |
 |---|---|---|
 | `python relay/test_relay.py` | 轉接站：沒網址、網址失效、只讀最新網址、路徑限制、提醒開關、Colab 關了不提醒 | 不用網路 |
+| `python relay/test_telegram.py` | Telegram：綁定、/on /off /status、陌生人和群組不理、斷線／恢復通知、紀錄不含 token | 不用網路 |
 | `python tools/check_no_secrets.py` | 檔案裡沒有密碼、真的網址、筆記本 ID、個人路徑 | 不用網路 |
 | `python web-search/test_tools.py` | 搜尋引擎清單有效、讀網頁每段不超過上限 | 網路 |
 | `python web-search/test_search_10.py` | 10 題中英文搜尋都有結果 | 網路 |
 | `python relay/test_e2e.py` | 經轉接站實際連 Colab、串流回答 | Colab 開著 |
 | `python relay/test_browser_e2e.py` | Qwen 自己用瀏覽器讀網頁、點連結、填表單（對照網頁實際欄位） | Colab 開著、有 Chrome 和 Node.js |
 
-GitHub 上的 CI 會自動跑前兩個加語法檢查。
+GitHub 上的 CI 會自動跑前三個加語法檢查。
 
 ## 跟相似專案的差別
 

@@ -12,3 +12,4 @@ __pycache__/
 # 瀏覽器測試自動產生的紀錄
 .playwright-mcp/
 relay/remind_off
+relay/telegram_chat.txt

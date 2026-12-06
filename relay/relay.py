@@ -176,18 +176,103 @@ def colab_alive(url, key):
 
 
 REMIND_TITLE = "Colab 該點一下了"
-REMIND_TEXT = "已經約 {m} 分鐘沒碰 Colab 網頁。切到 Colab 分頁隨便點一下，免得閒置被斷線。不用了就在 Colab 刪除執行階段，就不會再提醒。"
+REMIND_TEXT = ("已經約 {m} 分鐘沒碰 Colab 網頁，打開 Colab 隨便點一下，免得閒置被斷線。\n{page}\n"
+               "不用了就在 Colab 刪除執行階段，或傳 /off 關掉提醒。")
+PROBE_EVERY = float(os.environ.get("RELAY_PROBE_SECONDS", 300))  # 多久確認一次 Colab 還活著（斷線要馬上通知你）
+
+# Telegram 機器人：token 放在使用者環境變數 COLAB_TG_TOKEN（不寫進任何設定檔）。
+# 第一個傳訊息給機器人的人會被記下來（relay/telegram_chat.txt），之後只聽他的、只傳給他。
+TG_TOKEN = os.environ.get("COLAB_TG_TOKEN", "").strip()
+TG_API = os.environ.get("RELAY_TG_API", "https://api.telegram.org")  # 測試時換成假的伺服器
+TG_CHAT_FILE = os.environ.get("RELAY_TG_CHAT_FILE", os.path.join(HERE, "telegram_chat.txt"))
+TG_HELP = "指令：/on 打開提醒、/off 關掉提醒、/status 看 Colab 和提醒的狀態"
+
+
+def tg_call(method, params, timeout=20):
+    import urllib.request
+    req = urllib.request.Request(f"{TG_API}/bot{TG_TOKEN}/{method}", data=json.dumps(params).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r).get("result")
+    except (OSError, ValueError) as e:
+        log(f"Telegram {method} 失敗：{type(e).__name__}")  # 不印細節，避免把 token 寫進紀錄
+        return None
+
+
+def tg_chat():
+    try:
+        return open(TG_CHAT_FILE, encoding="utf-8").read().strip() or None
+    except OSError:
+        return None
+
+
+def tg_send(text):
+    chat = tg_chat()
+    if not chat:
+        log("還沒有人傳訊息給 Telegram 機器人，不知道要傳給誰")
+        return False
+    return tg_call("sendMessage", {"chat_id": chat, "text": text, "disable_web_page_preview": True}) is not None
+
+
+def status_text():
+    url, _ = read_endpoint()
+    alive = _state.get("alive")
+    colab = "開著" if alive else ("連不上" if alive is False else "還沒確認") if url else "還沒開過"
+    return f"Colab：{colab}\n提醒：{'開' if reminders_on() else '關'}（每 {REMIND_EVERY / 60:g} 分鐘）"
+
+
+def tg_handle(msg):
+    """處理一則 Telegram 訊息；回傳要回覆的文字。"""
+    chat = str(msg.get("chat", {}).get("id", ""))
+    if msg.get("chat", {}).get("type") != "private" or not chat:
+        return None
+    saved = tg_chat()
+    if not saved:
+        open(TG_CHAT_FILE, "w", encoding="utf-8").write(chat)
+        log("Telegram 機器人綁定完成")
+        return "綁定完成，之後 Colab 的提醒會傳到這裡。\n" + TG_HELP
+    if chat != saved:
+        return None  # 別人找到這個機器人也不理他
+    cmd = (msg.get("text") or "").strip().split("@")[0].lower()
+    if cmd == "/on":
+        set_reminders(True)
+        return "提醒已打開。\n" + status_text()
+    if cmd == "/off":
+        set_reminders(False)
+        return "提醒已關掉，Colab 斷線也不會通知。要再打開傳 /on。"
+    if cmd == "/status":
+        return status_text()
+    return TG_HELP
+
+
+def tg_loop():
+    offset = None
+    while True:
+        params = {"timeout": 50}
+        if offset is not None:
+            params["offset"] = offset
+        updates = tg_call("getUpdates", params, timeout=60)
+        if updates is None:
+            time.sleep(10)
+            continue
+        for u in updates:
+            offset = u["update_id"] + 1
+            reply = tg_handle(u.get("message") or {})
+            if reply:
+                tg_call("sendMessage", {"chat_id": u["message"]["chat"]["id"], "text": reply,
+                                        "disable_web_page_preview": True})
 
 
 _popup_open = threading.Event()
 
 
 def notify(title, text):
-    """跳一個永遠在最上層的小視窗提醒（用 Windows 內建的 MessageBox，不用另外裝東西）。
-
-    不用右下角通知：2026-12-07 發現使用者的 Windows 通知是整個關掉的，通知會被吃掉、完全看不到。
-    小視窗 10 分鐘沒按會自己關掉；上一個還開著就不再疊一個新的。
-    """
+    """有設 Telegram 機器人就傳到手機；沒設才在電腦跳最上層小視窗（Windows 通知被關掉也看得到）。"""
+    if TG_TOKEN:
+        if tg_send(f"{title}\n{text}"):
+            log(f"已傳 Telegram：{title}")
+        return
     if NO_BROWSER or sys.platform != "win32":
         log(f"（測試模式，不跳通知）{title}：{text}")
         return
@@ -209,18 +294,37 @@ def notify(title, text):
     log(f"跳出提醒：{title}")
 
 
+_probe = {"last": 0.0}
+
+
+def remind_tick(now):
+    """檢查一次：Colab 斷線／恢復就通知；到了提醒時間、Colab 還開著就提醒。"""
+    url, key = read_endpoint()  # 每次都看一下：Colab 重開會換新網址，那就重新計時
+    due = reminders_on() and remind_due(now, _state["since"], REMIND_EVERY)
+    if url and (due or now - _probe["last"] >= PROBE_EVERY):
+        _probe["last"] = now
+        before, alive = _state.get("alive"), colab_alive(url, key)
+        _state["alive"] = alive
+        if reminders_on() and before is True and not alive:
+            notify("Colab 斷線了", "要繼續用的話，回電腦打開 Colab，按「重新連線」→「全部執行」，約 7 分鐘後就能用。\n" + COLAB_PAGE)
+        elif reminders_on() and before is False and alive:
+            notify("Colab 好了", "已經重新連上，可以用了。")
+    if not due:
+        return
+    if url and _state.get("alive"):  # Colab 已經關了就不吵你
+        notify(REMIND_TITLE, REMIND_TEXT.format(m=round((now - _state["since"]) / 60), page=COLAB_PAGE))
+    else:
+        log("到了提醒時間，但 Colab 沒開，不提醒")
+    _state["since"] = now  # 不管有沒有跳，都再等一輪
+
+
 def remind_loop():
     while True:
         time.sleep(REMIND_CHECK)
-        url, key = read_endpoint()  # 每次都看一下：Colab 重開會換新網址，那就重新計時
-        now = time.time()
-        if not reminders_on() or not remind_due(now, _state["since"], REMIND_EVERY):
-            continue
-        if url and colab_alive(url, key):  # Colab 已經關了就不吵你
-            notify(REMIND_TITLE, REMIND_TEXT.format(m=round((now - _state["since"]) / 60)))
-        else:
-            log("到了提醒時間，但 Colab 沒開，不提醒")
-        _state["since"] = now  # 不管有沒有跳，都再等一輪
+        try:
+            remind_tick(time.time())
+        except Exception as e:  # 提醒出錯不能讓轉接站本身掛掉
+            log(f"提醒檢查出錯：{e!r}")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -344,7 +448,10 @@ def main():
         return
     read_endpoint(force=True)
     threading.Thread(target=remind_loop, daemon=True).start()
-    log(f"轉接站啟動：http://127.0.0.1:{PORT}/v1（每 {REMIND_EVERY / 60:g} 分鐘提醒點 Colab，0 表示不提醒）")
+    if TG_TOKEN:
+        threading.Thread(target=tg_loop, daemon=True).start()
+    log(f"轉接站啟動：http://127.0.0.1:{PORT}/v1（每 {REMIND_EVERY / 60:g} 分鐘提醒點 Colab，0 表示不提醒；"
+        f"提醒傳到{'Telegram' if TG_TOKEN else '電腦小視窗'}）")
     server.serve_forever()
 
 

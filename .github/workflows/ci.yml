@@ -17,6 +17,8 @@ jobs:
         run: python colab/build_cell.py
       - name: 轉接站離線測試
         run: python relay/test_relay.py
+      - name: Telegram 提醒測試（假的 Telegram 伺服器）
+        run: python relay/test_telegram.py
       - name: 檢查沒有把密碼或個人設定放進來
         run: python tools/check_no_secrets.py
       - name: 各處模型名稱一致
