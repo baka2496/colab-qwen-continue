@@ -28,7 +28,9 @@ def post(path="/v1/chat/completions"):
 nb_path = os.path.join(tempfile.mkdtemp(), "nb.ipynb")
 json.dump(notebook("還沒有網址"), open(nb_path, "w", encoding="utf-8"))
 env = dict(os.environ, RELAY_PORT=str(PORT), RELAY_NOTEBOOK=nb_path, RELAY_NO_BROWSER="1",
-           RELAY_LOG=os.path.join(os.path.dirname(nb_path), "relay.log"))
+           RELAY_LOG=os.path.join(os.path.dirname(nb_path), "relay.log"),
+           RELAY_REMIND_MINUTES="0.02", RELAY_REMIND_CHECK_SECONDS="0.5",
+           RELAY_REMIND_OFF_FILE=os.path.join(os.path.dirname(nb_path), "remind_off"))  # 提醒調成約 1 秒，測得到
 proc = subprocess.Popen([sys.executable, os.path.join(HERE, "relay.py")], env=env)
 try:
     time.sleep(1.5)
@@ -78,10 +80,21 @@ try:
     json.dump(notebook("別的筆記本"), open(os.path.join(folder, "other.ipynb"), "w", encoding="utf-8"))
     st = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/status").read())
     check("別的新筆記本不會蓋掉網址", st["colab_host"] == "renamed-notebook-xyz.trycloudflare.com", st["colab_host"])
+
+    # 7. 每小時提醒：Colab 已經關了（網址連不上）就不跳通知吵人
+    time.sleep(4)
+    log_text = open(env["RELAY_LOG"], encoding="utf-8").read()
+    # 7b. 提醒開關：關掉 → 狀態變 false、檔案出現；再切一次 → 打開
+    get = lambda p: json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}{p}").read())
+    check("一開始提醒是開的", get("/remind")["remind"] is True)
+    check("可以關掉提醒", get("/remind/off")["remind"] is False and os.path.exists(env["RELAY_REMIND_OFF_FILE"]))
+    check("切換一次會打開", get("/remind/toggle")["remind"] is True and not os.path.exists(env["RELAY_REMIND_OFF_FILE"]))
+    check("Colab 關了不提醒", "Colab 沒開，不提醒" in log_text and "跳出提醒" not in log_text
+          and "不跳通知" not in log_text)
 finally:
     proc.terminate()
 
-# 7. 自動附加的設定（關掉長時間思考）：沒寫的補上、請求自己寫的不蓋掉、不是 JSON 不動
+# 8. 自動附加的設定（關掉長時間思考）：沒寫的補上、請求自己寫的不蓋掉、不是 JSON 不動
 os.environ["RELAY_EXTRA_BODY"] = '{"think": false}'
 sys.path.insert(0, HERE)
 import relay  # noqa: E402
@@ -90,6 +103,11 @@ b = json.loads(relay.add_extra(b'{"model":"x","think":true}'))
 check("自動加上 think=false", a.get("think") is False and a["model"] == "x", str(a))
 check("請求自己寫的值不被蓋掉", b.get("think") is True, str(b))
 check("不是 JSON 原封不動", relay.add_extra(b"not json") == b"not json")
+
+# 9. 提醒時間：滿 60 分鐘才提醒、設 0 就不提醒
+check("59 分鐘還不提醒", not relay.remind_due(1000 + 59 * 60, 1000, 3600))
+check("60 分鐘提醒", relay.remind_due(1000 + 60 * 60, 1000, 3600))
+check("設 0 不提醒", not relay.remind_due(10 ** 9, 0, 0))
 
 print(f"{sum(results)}/{len(results)}", "全部通過" if all(results) else "有失敗")
 sys.exit(0 if all(results) else 1)

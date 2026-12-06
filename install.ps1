@@ -29,6 +29,16 @@ $s.Description = '讓 Continue 自動連到最新的 Colab'
 $s.Save()
 Write-Host "已設定開機自動啟動：$lnk"
 
+# 桌面捷徑：點一下切換「每小時提醒去點 Colab」開／關
+$tl = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Colab 提醒開關.lnk'
+$t = (New-Object -ComObject WScript.Shell).CreateShortcut($tl)
+$t.TargetPath = 'powershell.exe'
+$t.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $root 'relay\toggle_remind.ps1') + '"'
+$t.IconLocation = 'shell32.dll,238'
+$t.Description = '切換每小時提醒去點 Colab（開／關）'
+$t.Save()
+Write-Host "已建立桌面捷徑：$tl"
+
 # 現在就啟動（已經有一份在跑的話，新的會自己結束）
 Start-Process -FilePath $pyw -ArgumentList ('"' + $relay + '"') -WorkingDirectory (Split-Path $relay)
 Start-Sleep 2

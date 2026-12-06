@@ -32,6 +32,12 @@ NOTEBOOK = os.environ.get("RELAY_NOTEBOOK", _CFG.get("notebook", ""))
 COLAB_PAGE = _CFG.get("colab_page", "https://colab.research.google.com/")
 NO_BROWSER = os.environ.get("RELAY_NO_BROWSER") == "1"
 OPEN_PAGE_EVERY = 15 * 60  # 斷線時最多每 15 分鐘幫你開一次 Colab 網頁
+# Colab 網頁太久沒人點會被 Google 斷線（2026-12-06 實測約 2 小時，也有不到 2 小時就斷的）。
+# Colab 開著的時候，每隔這麼久跳一次 Windows 通知提醒你去點一下。設 0 就不提醒。
+REMIND_EVERY = float(os.environ.get("RELAY_REMIND_MINUTES", _CFG.get("remind_minutes", 60))) * 60
+# 提醒開關：這個檔案存在＝關掉提醒（桌面捷徑「Colab 提醒開關」或 http://127.0.0.1:8097/remind/toggle 切換）
+REMIND_OFF_FILE = os.environ.get("RELAY_REMIND_OFF_FILE", os.path.join(HERE, "remind_off"))
+REMIND_CHECK = float(os.environ.get("RELAY_REMIND_CHECK_SECONDS", 60))  # 多久檢查一次（測試時調短）
 LOG = os.environ.get("RELAY_LOG", os.path.join(HERE, "relay.log"))  # 測試時寫到別處，不弄髒正式紀錄
 # 每次聊天請求都自動加上的設定（例如關掉模型的長時間思考）。Continue 那邊不用改。
 EXTRA_BODY = json.loads(os.environ["RELAY_EXTRA_BODY"]) if os.environ.get("RELAY_EXTRA_BODY") \
@@ -41,7 +47,8 @@ URL_RE = re.compile(r"COLAB_QWEN_URL=(https://[a-z0-9\-]+\.trycloudflare\.com/v1
 KEY_RE = re.compile(r"COLAB_QWEN_KEY=([A-Za-z0-9_\-]{16,})")
 
 _lock = threading.Lock()
-_state = {"url": None, "key": None, "mtime": None, "last_open": 0.0}
+_state = {"url": None, "key": None, "mtime": None, "last_open": 0.0,
+          "since": time.time()}  # since：上次「有人碰過 Colab」的時間（Colab 剛重開、或剛提醒過）
 
 
 def log(msg):
@@ -105,6 +112,8 @@ def read_endpoint(force=False):
             if url and key:
                 if url != _state["url"]:
                     log(f"讀到新網址：{urlsplit(url).hostname}（{os.path.basename(path)}）")
+                    if _state["url"]:  # Colab 剛重開＝你剛在網頁上按過，提醒重新計時
+                        _state["since"] = time.time()
                 _state["url"], _state["key"] = url, key
                 break
         return _state["url"], _state["key"]
@@ -132,6 +141,86 @@ def open_colab_page():
     log("Colab 連不上，幫忙打開 Colab 網頁")
     if not NO_BROWSER:
         webbrowser.open(COLAB_PAGE)
+
+
+def reminders_on():
+    return not os.path.exists(REMIND_OFF_FILE)
+
+
+def set_reminders(on):
+    if on and os.path.exists(REMIND_OFF_FILE):
+        os.remove(REMIND_OFF_FILE)
+    elif not on:
+        open(REMIND_OFF_FILE, "w").close()
+    _state["since"] = time.time()  # 剛切換＝人在電腦前，重新計時
+    log("提醒已" + ("打開" if on else "關掉"))
+    return reminders_on()
+
+
+def remind_due(now, since, every):
+    """距離上次有人碰 Colab 已經超過 every 秒 → 該提醒了（every<=0 表示關掉提醒）。"""
+    return every > 0 and now - since >= every
+
+
+def colab_alive(url, key):
+    """輕輕問一下 Colab 還在不在（只是經過通道問模型清單，不算在 Colab 網頁上操作）。"""
+    try:
+        u = urlsplit(url)
+        conn = http.client.HTTPSConnection(u.hostname, 443, timeout=20, context=ssl.create_default_context())
+        conn.request("GET", u.path.rstrip("/") + "/models", headers={"Authorization": "Bearer " + key})
+        ok = conn.getresponse().status == 200
+        conn.close()
+        return ok
+    except OSError:
+        return False
+
+
+REMIND_TITLE = "Colab 該點一下了"
+REMIND_TEXT = "已經約 {m} 分鐘沒碰 Colab 網頁。切到 Colab 分頁隨便點一下，免得閒置被斷線。不用了就在 Colab 刪除執行階段，就不會再提醒。"
+
+
+_popup_open = threading.Event()
+
+
+def notify(title, text):
+    """跳一個永遠在最上層的小視窗提醒（用 Windows 內建的 MessageBox，不用另外裝東西）。
+
+    不用右下角通知：2026-12-07 發現使用者的 Windows 通知是整個關掉的，通知會被吃掉、完全看不到。
+    小視窗 10 分鐘沒按會自己關掉；上一個還開著就不再疊一個新的。
+    """
+    if NO_BROWSER or sys.platform != "win32":
+        log(f"（測試模式，不跳通知）{title}：{text}")
+        return
+    if _popup_open.is_set():
+        return
+
+    def show():
+        import ctypes
+        _popup_open.set()
+        try:
+            # MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST；最後一個參數是自動關閉的毫秒數
+            ctypes.windll.user32.MessageBoxTimeoutW(None, text, title, 0x40 | 0x10000 | 0x40000, 0, 10 * 60 * 1000)
+        except (OSError, AttributeError) as e:
+            log(f"跳提醒失敗：{e}")
+        finally:
+            _popup_open.clear()
+
+    threading.Thread(target=show, daemon=True).start()
+    log(f"跳出提醒：{title}")
+
+
+def remind_loop():
+    while True:
+        time.sleep(REMIND_CHECK)
+        url, key = read_endpoint()  # 每次都看一下：Colab 重開會換新網址，那就重新計時
+        now = time.time()
+        if not reminders_on() or not remind_due(now, _state["since"], REMIND_EVERY):
+            continue
+        if url and colab_alive(url, key):  # Colab 已經關了就不吵你
+            notify(REMIND_TITLE, REMIND_TEXT.format(m=round((now - _state["since"]) / 60)))
+        else:
+            log("到了提醒時間，但 Colab 沒開，不提醒")
+        _state["since"] = now  # 不管有沒有跳，都再等一輪
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -170,6 +259,13 @@ class Handler(BaseHTTPRequestHandler):
         return conn, conn.getresponse()
 
     def _handle(self):
+        if self.path.startswith("/remind"):  # 提醒開關：/remind 看狀態、/remind/on、/remind/off、/remind/toggle
+            action = self.path[len("/remind"):].strip("/")
+            if action in ("on", "off", "toggle"):
+                set_reminders(action == "on" or (action == "toggle" and not reminders_on()))
+            elif action:
+                return self._send_json(404, {"error": {"message": "只有 /remind/on、/remind/off、/remind/toggle"}})
+            return self._send_json(200, {"remind": reminders_on(), "every_minutes": REMIND_EVERY / 60})
         if self.path == "/status":
             url, _ = read_endpoint()
             return self._send_json(200, {"colab_host": urlsplit(url).hostname if url else None})
@@ -247,7 +343,8 @@ def main():
         log("已經有一份在執行，這份不啟動")
         return
     read_endpoint(force=True)
-    log(f"轉接站啟動：http://127.0.0.1:{PORT}/v1")
+    threading.Thread(target=remind_loop, daemon=True).start()
+    log(f"轉接站啟動：http://127.0.0.1:{PORT}/v1（每 {REMIND_EVERY / 60:g} 分鐘提醒點 Colab，0 表示不提醒）")
     server.serve_forever()
 
 

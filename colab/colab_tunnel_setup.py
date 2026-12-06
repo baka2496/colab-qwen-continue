@@ -117,6 +117,22 @@ if MODEL == DEFAULT_MODEL and ram_gb < 30:
         pass
     raise SystemExit('（如果沒有自動斷線：上方「執行階段」→「中斷連線並刪除執行階段」，再按「全部執行」）')
 
+# Cloudflare 通道程式先在背景下載，跟裝 Ollama、下載模型同時進行（省一點等待時間）
+import threading
+CF_DL = threading.Thread(target=lambda: os.path.exists('/content/cloudflared') or subprocess.run(
+    'wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/'
+    'cloudflared-linux-amd64 -O /content/cloudflared.part && chmod +x /content/cloudflared.part '
+    '&& mv /content/cloudflared.part /content/cloudflared', shell=True), daemon=True)
+CF_DL.start()
+steps = []  # 每一步花幾秒，最後一起印出來，之後要加速才知道慢在哪
+
+
+def step(name, since):
+    steps.append(f'{name} {round(time.time() - since)} 秒')
+    return time.time()
+
+
+ts = time.time()
 # 0. 沒裝 Ollama 就先裝（Colab 重開後會不見）
 if subprocess.run('command -v ollama', shell=True, capture_output=True).returncode != 0:
     subprocess.run('apt-get -qq install -y zstd >/dev/null 2>&1; '
@@ -132,7 +148,9 @@ time.sleep(5)
 free = subprocess.run('df -h /root | tail -1', shell=True, capture_output=True).stdout.decode().split()
 ram = subprocess.run('free -g | grep Mem', shell=True, capture_output=True).stdout.decode().split()
 print('模型:', MODEL, '| 硬碟剩:', free[3] if len(free) > 3 else '?', '| 記憶體:', (ram[1] + 'G') if len(ram) > 1 else '?', flush=True)
+ts = step('裝 Ollama', ts)
 pull = subprocess.run(['ollama', 'pull', MODEL], capture_output=True)  # 已下載過會很快
+ts = step('下載模型', ts)
 print('下載模型:', 'OK' if pull.returncode == 0 else pull.stdout.decode('utf-8', 'replace')[-300:])
 # 有些模型（例如預設的 Qwen4）自己內建 num_ctx，會蓋過上面的 OLLAMA_CONTEXT_LENGTH，
 # 所以另外建一份「同一個模型、只改上下文」的設定（不會多佔硬碟），實際服務用這份
@@ -148,6 +166,7 @@ try:
     urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8095/api/generate', data=(
         '{"model":"%s","keep_alive":-1}' % SERVE).encode(), headers={'Content-Type': 'application/json'}), timeout=900)
     print('模型載入: OK，花了', round(time.time() - t1), '秒')
+    steps.append(f'載入模型 {round(time.time() - t1)} 秒')
 except Exception as e:
     print('模型載入失敗:', e)
 # 讀 Ollama 實際用的上下文（不要只印設定值，之前就是設了沒生效還印出設定值）
@@ -166,7 +185,9 @@ subprocess.run('pkill -f /content/proxy.py', shell=True)
 subprocess.Popen(['python', '/content/proxy.py'], env=dict(os.environ, PROXY_KEY=key, PROXY_MODEL=SERVE),
                  stdout=open('/content/proxy.log', 'w'), stderr=subprocess.STDOUT)
 
-# 3. Cloudflare 免費通道（官方 GitHub 下載）
+# 3. Cloudflare 免費通道（官方 GitHub 下載；上面已經在背景下載，這裡等它好）
+ts = time.time()
+CF_DL.join()
 if not os.path.exists('/content/cloudflared'):
     subprocess.run('wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/'
                    'cloudflared-linux-amd64 -O /content/cloudflared && chmod +x /content/cloudflared',
@@ -187,6 +208,7 @@ for attempt in range(1, 7):  # Cloudflare 有時會回 429（太多人在申請�
         break
     print(f'通道第 {attempt} 次申請失敗（{log.strip().splitlines()[-1][:80] if log.strip() else "沒回應"}），{20 * attempt} 秒後重試')
     time.sleep(20 * attempt)
+ts = step('建通道', ts)
 
 
 # 4. 自我檢查：對的密碼要 200、錯的密碼要 401
@@ -205,6 +227,7 @@ gpu = subprocess.run('nvidia-smi --query-gpu=name,memory.total --format=csv,nohe
                      capture_output=True).stdout.decode('utf-8', 'replace').strip()
 print('模型:', MODEL, '| 對的密碼:', status(key), '| 錯的密碼:', status('wrong'), '| 實際上下文:', real_ctx, '| GPU:', gpu,
       '| 花了', round(time.time() - t0), '秒')
+print('各步驟:', '、'.join(steps))
 print('URL', url)
 print('KEY', key)
 print('\n電腦上的自動轉接站會自己讀到下面這行（筆記本自動存檔後約 1 分鐘內），不用手動貼：' if url else

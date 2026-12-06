@@ -2,6 +2,7 @@
   "notebook": "G:\\我的雲端硬碟\\Colab Notebooks",
   "colab_page": "https://colab.research.google.com/drive/你的筆記本ID",
   "port": 8097,
+  "remind_minutes": 60,
   "extra_body": {
     "reasoning_effort": "none"
   }
