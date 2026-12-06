@@ -90,14 +90,11 @@ try:
     # 6. 紀錄裡不能有 token
     check("紀錄沒有 token", "TEST-TOKEN" not in open(env["RELAY_LOG"], encoding="utf-8").read())
 finally:
-    proc.terminate()
-    tg.shutdown()
+    proc.terminate()  # 假的 Telegram 伺服器繼續用（Linux 上關掉馬上重開同一個 port 會失敗）
 
 # 7. 直接呼叫 notify：有 token 就傳 Telegram、不跳電腦視窗
 os.environ.update(COLAB_TG_TOKEN="TEST-TOKEN", RELAY_TG_API=f"http://127.0.0.1:{TG_PORT}",
                   RELAY_TG_CHAT_FILE=chat_file, RELAY_LOG=os.path.join(tmp, "relay2.log"))
-tg = QuietServer(("127.0.0.1", TG_PORT), FakeTelegram)
-threading.Thread(target=tg.serve_forever, daemon=True).start()
 sys.path.insert(0, HERE)
 import relay  # noqa: E402
 n = len(sent)
