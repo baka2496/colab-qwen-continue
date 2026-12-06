@@ -105,6 +105,18 @@ if subprocess.run('nvidia-smi -L', shell=True, capture_output=True).returncode !
         pass
     raise SystemExit('（如果沒有自動斷線：上方「執行階段」→「中斷連線並刪除執行階段」，再按「全部執行」）')
 
+# 預設的 Qwen4 有 37 GB，要「大量 RAM」（約 50 GB）才放得下；Colab 有時只給 12 GB，硬跑會慢到不能用
+ram_gb = int(open('/proc/meminfo').read().split()[1]) / 1024 ** 2
+if MODEL == DEFAULT_MODEL and ram_gb < 30:
+    print(f'這次 Colab 只給了 {ram_gb:.0f} GB 記憶體（沒拿到「大量 RAM」），放不下 37 GB 的 Qwen4。\n'
+          '已經自動幫你刪掉這台；等 1～2 分鐘，再按一次「全部執行」就好。', flush=True)
+    try:
+        from google.colab import runtime
+        runtime.unassign()
+    except Exception:
+        pass
+    raise SystemExit('（如果沒有自動斷線：上方「執行階段」→「中斷連線並刪除執行階段」，再按「全部執行」）')
+
 # 0. 沒裝 Ollama 就先裝（Colab 重開後會不見）
 if subprocess.run('command -v ollama', shell=True, capture_output=True).returncode != 0:
     subprocess.run('apt-get -qq install -y zstd >/dev/null 2>&1; '
