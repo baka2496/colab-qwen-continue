@@ -8,3 +8,6 @@ relay/relay.log
 colab/colab_cell.txt
 __pycache__/
 .venv/
+
+# 瀏覽器測試自動產生的紀錄
+.playwright-mcp/
