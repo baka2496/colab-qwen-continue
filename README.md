@@ -10,6 +10,10 @@
 - **自動處理常見狀況**：Cloudflare 回「太多人申請」(429) 會自動等一下重試；沒分到 GPU 會自動刪掉那台
   CPU 執行階段，你只要再按一次「全部執行」。
 - **免費上網搜尋＋讀網頁**：不用帳號、不用 API key。讀網頁一次只給約 3000 字正文，避免塞爆模型的記憶。
+- **操作瀏覽器**（Playwright MCP，要切到 Continue 的 Agent 模式）：Qwen 可以自己開網頁、點、填表。
+  會開一個獨立的 Chrome 視窗（設定檔在 `~/.continue/playwright-profile`），跟你平常的 Chrome 分開；
+  要登入的網站請自己在那個視窗登入。2026-12-06 在 L4 實測讀網頁、點連結、填表單（對照網頁實際欄位值）三項都成功，
+  每項 10～55 秒，提示最多約 8000 token（上下文已調到 32K）。它偶爾會講錯細節（例如說 example.com 沒有 h1，其實有），重要的事請自己看一下網頁。
 
 ## 架構
 
@@ -69,6 +73,7 @@ Continue 會顯示中文提示，轉接站也會自動幫你打開 Colab 網頁�
 | `python web-search/test_tools.py` | 搜尋引擎清單有效、讀網頁每段不超過上限 | 網路 |
 | `python web-search/test_search_10.py` | 10 題中英文搜尋都有結果 | 網路 |
 | `python relay/test_e2e.py` | 經轉接站實際連 Colab、串流回答 | Colab 開著 |
+| `python relay/test_browser_e2e.py` | Qwen 自己用瀏覽器讀網頁、點連結、填表單（對照網頁實際欄位） | Colab 開著、有 Chrome 和 Node.js |
 
 GitHub 上的 CI 會自動跑前兩個加語法檢查。
 
