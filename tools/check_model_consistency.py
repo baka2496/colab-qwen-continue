@@ -13,5 +13,13 @@ if e2e != default:
     bad.append(f"relay/test_e2e.py 是 {e2e}，Colab 預設是 {default}")
 if f"`{default}`" not in readme:
     bad.append(f"README 沒寫到目前的預設模型 {default}")
-print("\n".join(bad) or f"模型名稱一致：{default}")
+# 上下文：Colab 設的要跟 Continue 範例一樣；而且一定要另建指定 num_ctx 的模型、印出 Ollama 實際值
+# （2026-12-06 發現 Qwen4 內建 num_ctx=32768 會蓋過 OLLAMA_CONTEXT_LENGTH，設 16K/32K 都沒生效卻印出設定值）
+ctx = re.search(r"^CTX = '(\d+)'", src, re.M).group(1)
+cfg_ctx = re.search(r"contextLength:\s*(\d+)", open("continue/config.example.yaml", encoding="utf-8").read()).group(1)
+if cfg_ctx != ctx:
+    bad.append(f"continue/config.example.yaml 的 contextLength 是 {cfg_ctx}，Colab 的 CTX 是 {ctx}")
+if "PARAMETER num_ctx {CTX}" not in src or "PROXY_MODEL=SERVE" not in src or "實際上下文:', real_ctx" not in src:
+    bad.append("colab_tunnel_setup.py 沒有用 num_ctx 另建模型，或沒有印出 Ollama 實際上下文")
+print("\n".join(bad) or f"模型名稱一致：{default}；上下文一致：{ctx}")
 sys.exit(1 if bad else 0)

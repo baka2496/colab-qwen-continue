@@ -1,6 +1,6 @@
 # 在 Colab 執行：重開 Ollama（加大上下文）→ 密碼門 proxy（port 8096）→ Cloudflare 免費通道
 # 外面只能連到 8096，而且要帶正確密碼（Authorization: Bearer <KEY>）才會轉給 Ollama（8095）。
-import os, re, secrets, subprocess, time, urllib.error, urllib.request
+import json, os, re, secrets, subprocess, time, urllib.error, urllib.request
 
 PROXY = r'''
 import asyncio, json, os, aiohttp
@@ -86,7 +86,7 @@ app.router.add_route('*', '/{p:.*}', handle)
 web.run_app(app, host='127.0.0.1', port=8096)
 '''
 
-CTX = '32768'  # Ollama 預設只有 4096；瀏覽器工具讀網頁很吃記憶量，16K 常塞不下（T4、L4 實測 32K 都順）
+CTX = '65536'  # 一次能記多少 token。瀏覽器工具讀網頁很吃記憶量；調大只會稍慢（T4 實測 64K 時每秒約 21 token）
 # 預設 Qwen4-35B-A3B 無審查版（37 GB，每次只動用約 30 億參數，T4 上每秒約 22 token）。
 # 要換模型：在 Colab 那格 exec(...) 之前加一行 COLAB_MODEL = '模型名稱'
 # （舊的 Qwen3.8：COLAB_MODEL = 'huihui_ai/Qwen3.8-abliterated'，T4 上每秒只有 1～2 token）
@@ -134,20 +134,36 @@ ram = subprocess.run('free -g | grep Mem', shell=True, capture_output=True).stdo
 print('模型:', MODEL, '| 硬碟剩:', free[3] if len(free) > 3 else '?', '| 記憶體:', (ram[1] + 'G') if len(ram) > 1 else '?', flush=True)
 pull = subprocess.run(['ollama', 'pull', MODEL], capture_output=True)  # 已下載過會很快
 print('下載模型:', 'OK' if pull.returncode == 0 else pull.stdout.decode('utf-8', 'replace')[-300:])
+# 有些模型（例如預設的 Qwen4）自己內建 num_ctx，會蓋過上面的 OLLAMA_CONTEXT_LENGTH，
+# 所以另外建一份「同一個模型、只改上下文」的設定（不會多佔硬碟），實際服務用這份
+SERVE = MODEL.split('/')[-1].replace(':', '-') + '-ctx' + CTX
+open('/content/Modelfile.ctx', 'w').write(f'FROM {MODEL}\nPARAMETER num_ctx {CTX}\n')
+mk = subprocess.run(['ollama', 'create', SERVE, '-f', '/content/Modelfile.ctx'], capture_output=True)
+if mk.returncode != 0:
+    print('指定上下文失敗，改用模型原本的設定:', mk.stderr.decode('utf-8', 'replace')[-200:])
+    SERVE = MODEL
 # 先把模型載進記憶體（第一次要 1～2 分鐘），之後一直留著，VS Code 第一次問就不用等載入
 t1 = time.time()
 try:
     urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8095/api/generate', data=(
-        '{"model":"%s","keep_alive":-1}' % MODEL).encode(), headers={'Content-Type': 'application/json'}), timeout=900)
+        '{"model":"%s","keep_alive":-1}' % SERVE).encode(), headers={'Content-Type': 'application/json'}), timeout=900)
     print('模型載入: OK，花了', round(time.time() - t1), '秒')
 except Exception as e:
     print('模型載入失敗:', e)
+# 讀 Ollama 實際用的上下文（不要只印設定值，之前就是設了沒生效還印出設定值）
+try:
+    ps = json.load(urllib.request.urlopen('http://127.0.0.1:8095/api/ps', timeout=30))
+    real_ctx = (ps.get('models') or [{}])[0].get('context_length') or '?'
+except Exception as e:
+    real_ctx = '讀不到（%s）' % e
+if str(real_ctx) != CTX:
+    print(f'注意：設定上下文 {CTX}，但 Ollama 實際用 {real_ctx}', flush=True)
 
 # 2. 密碼門
 open('/content/proxy.py', 'w').write(PROXY)
 key = 'sk-' + secrets.token_urlsafe(24)
 subprocess.run('pkill -f /content/proxy.py', shell=True)
-subprocess.Popen(['python', '/content/proxy.py'], env=dict(os.environ, PROXY_KEY=key, PROXY_MODEL=MODEL),
+subprocess.Popen(['python', '/content/proxy.py'], env=dict(os.environ, PROXY_KEY=key, PROXY_MODEL=SERVE),
                  stdout=open('/content/proxy.log', 'w'), stderr=subprocess.STDOUT)
 
 # 3. Cloudflare 免費通道（官方 GitHub 下載）
@@ -187,7 +203,7 @@ def status(k):
 time.sleep(3)
 gpu = subprocess.run('nvidia-smi --query-gpu=name,memory.total --format=csv,noheader', shell=True,
                      capture_output=True).stdout.decode('utf-8', 'replace').strip()
-print('模型:', MODEL, '| 對的密碼:', status(key), '| 錯的密碼:', status('wrong'), '| 上下文:', CTX, '| GPU:', gpu,
+print('模型:', MODEL, '| 對的密碼:', status(key), '| 錯的密碼:', status('wrong'), '| 實際上下文:', real_ctx, '| GPU:', gpu,
       '| 花了', round(time.time() - t0), '秒')
 print('URL', url)
 print('KEY', key)
