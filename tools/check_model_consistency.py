@@ -27,6 +27,9 @@ if default == "eriktonon/qwen4-uncensored:35b-a3b" and int(ctx) > 131072:
 mt = re.search(r"^\s*defaultCompletionOptions:.*\n\s+maxTokens:\s*(\d+)", open("continue/config.example.yaml", encoding="utf-8").read(), re.M)
 if not mt or int(mt.group(1)) < 16384:
     bad.append("continue/config.example.yaml 要設 defaultCompletionOptions 底下 maxTokens ≥ 16384（預設 4096 會把工具參數切一半；寫成 completionOptions 會被 Continue 忽略）")
+# 2026-12-08：Qwen 用 Get-Content 讀 UTF-8 檔，Windows PowerShell 5.1 當 Big5 讀成亂碼，還把 20 萬字元的單行 JSON 整個印出來
+if "-Encoding utf8" not in open("continue/config.example.yaml", encoding="utf-8").read():
+    bad.append("continue/config.example.yaml 的 rules 要提醒 Qwen 讀檔加 -Encoding utf8、大檔不要整個印出來")
 if "PARAMETER num_ctx {CTX}" not in src or "PROXY_MODEL=SERVE" not in src or "實際上下文:', real_ctx" not in src:
     bad.append("colab_tunnel_setup.py 沒有用 num_ctx 另建模型，或沒有印出 Ollama 實際上下文")
 print("\n".join(bad) or f"模型名稱一致：{default}；上下文一致：{ctx}")

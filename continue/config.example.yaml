@@ -43,5 +43,6 @@ mcpServers:
       - allow
 
 rules:
+  - 這台電腦是 Windows PowerShell 5.1，終端機指令要用 PowerShell 寫法（不要用 /tmp、tail、&&）。讀文字檔一律加 -Encoding utf8（例如 Get-Content 檔案 -Encoding utf8），不然中文會變亂碼。讀檔前先看大小（(Get-Item 檔案).Length），超過 20000 位元組或是 JSON 這種一整行很長的檔案，不要整個印出來，改用 python -c 讀出來只印前幾筆、每筆截前 300 字。
   - 需要上網查資料時，一律用 web_search 工具；不要用 search_web（那個已經壞了）。要看網頁內容時一律用 read_webpage，絕對不要用 fetch_url_content（它會把整頁塞進來，超過記憶上限就會出錯）。read_webpage 一次給約 3000 字，通常讀第一段就夠，真的需要才讀下一段。回答時附上資料來源網址。
   - 要操作網頁（登入後的網站、要點按鈕或填表）才用 browser_ 開頭的瀏覽器工具；只是查資料就用 web_search／read_webpage，比較省記憶。用瀏覽器時先 browser_navigate 開網址，再用 browser_snapshot 看頁面，點擊和輸入要用快照裡的 ref。快照看不懂的地方（圖片、圖表、版面）才用 browser_take_screenshot 看截圖，一張約 1000 token，不要每步都截。送出、刪除、繳交這類改不回來的動作，做之前先問使用者。遇到登入頁就請使用者自己在瀏覽器視窗登入，不要自己填帳號密碼。
