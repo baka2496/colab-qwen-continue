@@ -86,7 +86,7 @@ app.router.add_route('*', '/{p:.*}', handle)
 web.run_app(app, host='127.0.0.1', port=8096)
 '''
 
-CTX = '131072'  # 一次能記多少 token（128K）。瀏覽器工具讀網頁很吃記憶量；調大只會稍慢（T4 實測 128K 時每秒約 19 token）
+CTX = '262144'  # 一次能記多少 token（256K）。瀏覽器工具讀網頁很吃記憶量；調大只會稍慢（T4 實測 128K 時每秒約 19 token）
 # 預設 Qwen4-35B-A3B 無審查版（37 GB，每次只動用約 30 億參數，T4 上每秒約 22 token）。
 # 要換模型：在 Colab 那格 exec(...) 之前加一行 COLAB_MODEL = '模型名稱'
 # （舊的 Qwen3.8：COLAB_MODEL = 'huihui_ai/Qwen3.8-abliterated'，T4 上每秒只有 1～2 token）
