@@ -131,7 +131,7 @@ GitHub 上的 CI 會自動跑前三個加語法檢查。
   更正：2026-12-06 之前 Colab 印的「上下文 16384」是設定值，不是實際值——Qwen4 自己內建 32K，會蓋過設定，所以其實一直是 32K。
   現在改成另建一份指定上下文的模型，Colab 印的是 Ollama 實際在用的值，CI 也會檢查這件事。
 - Continue 出現「invalid tool call arguments … unexpected end of JSON input」：代表 Qwen 寫工具指令寫到一半被切掉。
-  Continue 預設每次回答最多 4096 token，Qwen 先想一大段再寫長指令就會超過，所以設定檔加了 `completionOptions.maxTokens: 16384`（CI 會檢查）。
+  Continue 預設每次回答最多 4096 token，Qwen 先想一大段再寫長指令就會超過，所以設定檔加了 `defaultCompletionOptions` 底下 `maxTokens: 16384`（CI 會檢查）。注意欄位名稱：寫成 `completionOptions` 會被新版 Continue 忽略（2026-12-07 我第一次就寫錯）。
   如果是 Colab 剛好斷線也會出現一樣的錯，看 `relay/relay.log` 那個時間有沒有「Colab 連不上」就知道。
 - Qwen4 中文偶爾會混到簡體字。
 - Colab 筆記本的輸出裡會有網址和密碼（轉接站靠它讀取），筆記本不要分享給別人。
