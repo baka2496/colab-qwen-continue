@@ -22,6 +22,11 @@ if cfg_ctx != ctx:
 # 2026-12-07 試過 256K：L4 上產生從每秒 34～39 token 掉到 2.7，幾乎不能用，所以預設模型最多 128K
 if default == "eriktonon/qwen4-uncensored:35b-a3b" and int(ctx) > 131072:
     bad.append(f"Colab 的 CTX 是 {ctx}：Qwen4 在 L4 上超過 128K 會慢到每秒 2.7 token（2026-12-07 實測），請用 131072")
+# 2026-12-07：Continue 預設每次回答最多 4096 token，Qwen 寫長指令時工具參數被切一半
+# （invalid tool call arguments … unexpected end of JSON input），所以範例要設 maxTokens ≥ 16384
+mt = re.search(r"maxTokens:\s*(\d+)", open("continue/config.example.yaml", encoding="utf-8").read())
+if not mt or int(mt.group(1)) < 16384:
+    bad.append("continue/config.example.yaml 要設 completionOptions.maxTokens ≥ 16384（預設 4096 會把工具參數切一半）")
 if "PARAMETER num_ctx {CTX}" not in src or "PROXY_MODEL=SERVE" not in src or "實際上下文:', real_ctx" not in src:
     bad.append("colab_tunnel_setup.py 沒有用 num_ctx 另建模型，或沒有印出 Ollama 實際上下文")
 print("\n".join(bad) or f"模型名稱一致：{default}；上下文一致：{ctx}")

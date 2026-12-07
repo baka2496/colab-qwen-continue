@@ -10,6 +10,10 @@ models:
     apiBase: http://127.0.0.1:8097/v1
     apiKey: local-relay
     contextLength: 131072
+    # 每次回答最多寫多少 token。Continue 預設 4096，Qwen 先想再寫長指令時會被切在一半，出現
+    # 「invalid tool call arguments … unexpected end of JSON input」（2026-12-07）
+    completionOptions:
+      maxTokens: 16384
     roles:
       - chat
       - edit
