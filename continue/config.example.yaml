@@ -9,7 +9,7 @@ models:
     # 固定連電腦上的轉接站（relay/relay.py），它會自己找到 Colab 最新的網址和密碼
     apiBase: http://127.0.0.1:8097/v1
     apiKey: local-relay
-    contextLength: 262144
+    contextLength: 131072
     roles:
       - chat
       - edit

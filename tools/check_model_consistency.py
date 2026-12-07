@@ -19,6 +19,9 @@ ctx = re.search(r"^CTX = '(\d+)'", src, re.M).group(1)
 cfg_ctx = re.search(r"contextLength:\s*(\d+)", open("continue/config.example.yaml", encoding="utf-8").read()).group(1)
 if cfg_ctx != ctx:
     bad.append(f"continue/config.example.yaml 的 contextLength 是 {cfg_ctx}，Colab 的 CTX 是 {ctx}")
+# 2026-12-07 試過 256K：L4 上產生從每秒 34～39 token 掉到 2.7，幾乎不能用，所以預設模型最多 128K
+if default == "eriktonon/qwen4-uncensored:35b-a3b" and int(ctx) > 131072:
+    bad.append(f"Colab 的 CTX 是 {ctx}：Qwen4 在 L4 上超過 128K 會慢到每秒 2.7 token（2026-12-07 實測），請用 131072")
 if "PARAMETER num_ctx {CTX}" not in src or "PROXY_MODEL=SERVE" not in src or "實際上下文:', real_ctx" not in src:
     bad.append("colab_tunnel_setup.py 沒有用 num_ctx 另建模型，或沒有印出 Ollama 實際上下文")
 print("\n".join(bad) or f"模型名稱一致：{default}；上下文一致：{ctx}")
