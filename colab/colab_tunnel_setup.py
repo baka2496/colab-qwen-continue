@@ -140,18 +140,67 @@ if subprocess.run('command -v ollama', shell=True, capture_output=True).returnco
 
 # 1. 重開 Ollama，讓上下文長度生效
 os.environ['OLLAMA_HOST'] = '127.0.0.1:8095'
-subprocess.run('pkill -f "ollama serve"', shell=True)
-time.sleep(3)
-subprocess.Popen(['ollama', 'serve'], env=dict(os.environ, OLLAMA_CONTEXT_LENGTH=CTX, OLLAMA_KEEP_ALIVE='-1'),
-                 stdout=open('/content/ollama.log', 'w'), stderr=subprocess.STDOUT)
-time.sleep(5)
+
+
+def restart_ollama():
+    subprocess.run('pkill -f "ollama serve"', shell=True)
+    time.sleep(3)
+    subprocess.Popen(['ollama', 'serve'], env=dict(os.environ, OLLAMA_CONTEXT_LENGTH=CTX, OLLAMA_KEEP_ALIVE='-1'),
+                     stdout=open('/content/ollama.log', 'a'), stderr=subprocess.STDOUT)
+    time.sleep(5)
+
+
+def models_size(path=os.path.expanduser('~/.ollama/models')):
+    # 實際寫進硬碟的量（看 st_blocks，不看檔案標示大小：Ollama 會先把整個檔案大小預留好）
+    total = 0
+    for root, _, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.stat(os.path.join(root, f)).st_blocks * 512
+            except (OSError, AttributeError):
+                pass
+    return total
+
+
+def pull_with_restart(model, start_pull, size_fn, restart_fn, check_every=60, stall_checks=3,
+                      min_bytes=50 * 1024 ** 2, max_restarts=5, sleep=time.sleep, log=print):
+    """下載模型；連續 stall_checks 次（每次 check_every 秒）增加不到 min_bytes 就當作卡住，
+    停掉下載、重開 Ollama 再接著下載（已下載的部分不會重抓）。
+    2026-12-14 實測：新機器下載 37 GB 到約 30 GB 就只剩每秒不到 1 MB，卡 30 多分鐘；
+    只重抓沒用，重開 ollama serve 後幾秒就下載完。回傳 (成功與否, 重開次數)。"""
+    restarts = 0
+    while True:
+        p = start_pull(model)
+        last, idle = size_fn(), 0
+        while p.poll() is None and idle < stall_checks:
+            sleep(check_every)
+            now = size_fn()
+            idle = idle + 1 if now - last < min_bytes else 0
+            last = now
+        if p.poll() is not None:
+            return p.poll() == 0, restarts
+        p.kill()
+        if restarts >= max_restarts:
+            log(f'下載模型一直卡住，已經重開 {restarts} 次還是不行', flush=True)
+            return False, restarts
+        restarts += 1
+        log(f'下載模型卡住了（{stall_checks * check_every} 秒幾乎沒進度，已下載 {last / 1024 ** 3:.1f} GB），'
+            f'自動重開 Ollama 接著下載（第 {restarts} 次）', flush=True)
+        restart_fn()
+
+
+restart_ollama()
 free = subprocess.run('df -h /root | tail -1', shell=True, capture_output=True).stdout.decode().split()
 ram = subprocess.run('free -g | grep Mem', shell=True, capture_output=True).stdout.decode().split()
 print('模型:', MODEL, '| 硬碟剩:', free[3] if len(free) > 3 else '?', '| 記憶體:', (ram[1] + 'G') if len(ram) > 1 else '?', flush=True)
 ts = step('裝 Ollama', ts)
-pull = subprocess.run(['ollama', 'pull', MODEL], capture_output=True)  # 已下載過會很快
-ts = step('下載模型', ts)
-print('下載模型:', 'OK' if pull.returncode == 0 else pull.stdout.decode('utf-8', 'replace')[-300:])
+# 下載進度寫到檔案（不用 PIPE：進度訊息很多，PIPE 塞滿會讓下載卡住）
+pull_ok, pull_restarts = pull_with_restart(MODEL, lambda m: subprocess.Popen(
+    ['ollama', 'pull', m], stdout=open('/content/pull.log', 'w'), stderr=subprocess.STDOUT),
+    models_size, restart_ollama)  # 已下載過會很快
+ts = step('下載模型' + (f'（卡住自動重開 {pull_restarts} 次）' if pull_restarts else ''), ts)
+print('下載模型:', 'OK' if pull_ok else
+      open('/content/pull.log', encoding='utf-8', errors='replace').read().replace('\r', '\n').strip()[-300:])
 # 有些模型（例如預設的 Qwen4）自己內建 num_ctx，會蓋過上面的 OLLAMA_CONTEXT_LENGTH，
 # 所以另外建一份「同一個模型、只改上下文」的設定（不會多佔硬碟），實際服務用這份
 SERVE = MODEL.split('/')[-1].replace(':', '-') + '-ctx' + CTX

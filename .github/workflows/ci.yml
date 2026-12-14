@@ -15,6 +15,8 @@ jobs:
         run: python -m py_compile relay/relay.py colab/colab_tunnel_setup.py web-search/web_search_server.py
       - name: Colab 那格可以正確打包
         run: python colab/build_cell.py
+      - name: 下載模型卡住會自動重開 Ollama（假的下載）
+        run: python colab/test_pull.py
       - name: 轉接站離線測試
         run: python relay/test_relay.py
       - name: Telegram 提醒測試（假的 Telegram 伺服器）
