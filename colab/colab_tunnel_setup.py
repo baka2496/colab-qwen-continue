@@ -189,11 +189,85 @@ def pull_with_restart(model, start_pull, size_fn, restart_fn, check_every=60, st
         restart_fn()
 
 
+# ---- 雲端硬碟快取：下載一次，之後新機器直接從雲端硬碟複製（不用每次從網路抓 37 GB）----
+def manifest_relpath(model):
+    """Ollama 把模型清單放在 manifests/<主機>/<帳號>/<名稱>/<版本>"""
+    name, _, tag = model.partition(':')
+    parts = name.split('/')
+    if '.' not in parts[0]:  # 沒寫主機就是官方庫
+        parts = ['registry.ollama.ai'] + (parts if len(parts) > 1 else ['library'] + parts)
+    return os.path.join('manifests', *parts, tag or 'latest')
+
+
+def model_files(root, model):
+    """回傳 [(相對路徑, 應有大小)]；模型清單不存在或壞掉就回傳 None"""
+    try:
+        m = json.load(open(os.path.join(root, manifest_relpath(model)), encoding='utf-8'))
+        layers = [m['config']] + list(m['layers'])
+        return [(os.path.join('blobs', x['digest'].replace(':', '-')), int(x['size'])) for x in layers]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def model_complete(root, model):
+    files = model_files(root, model)
+    return bool(files) and all(os.path.isfile(os.path.join(root, p)) and os.path.getsize(os.path.join(root, p)) == n
+                               for p, n in files)
+
+
+def copy_model(src, dst, model, log=print):
+    """把一個模型從 src 複製到 dst（兩邊都是 Ollama 的 models 資料夾）。
+    先寫成 .part 再改名，最後才放模型清單：中途斷掉，下次會當作「沒有快取」，不會拿到壞掉的檔案。
+    大小已經對的檔案跳過。回傳複製了多少 bytes。"""
+    import shutil
+    files = model_files(src, model)
+    if not files:
+        raise FileNotFoundError('來源沒有完整的模型：' + model)
+    copied = 0
+    for rel, size in files:
+        s, d = os.path.join(src, rel), os.path.join(dst, rel)
+        if os.path.isfile(d) and os.path.getsize(d) == size:
+            continue
+        os.makedirs(os.path.dirname(d), exist_ok=True)
+        shutil.copyfile(s, d + '.part')
+        if os.path.getsize(d + '.part') != size:
+            raise OSError(f'{rel} 複製後大小不對')
+        os.replace(d + '.part', d)
+        copied += size
+    m = manifest_relpath(model)
+    os.makedirs(os.path.dirname(os.path.join(dst, m)), exist_ok=True)
+    shutil.copyfile(os.path.join(src, m), os.path.join(dst, m) + '.part')
+    os.replace(os.path.join(dst, m) + '.part', os.path.join(dst, m))
+    log(f'複製模型完成：{copied / 1024 ** 3:.1f} GB')
+    return copied
+
+
+LOCAL_MODELS = os.path.expanduser('~/.ollama/models')
+CACHE = '/content/drive/MyDrive/colab-qwen-cache/ollama-models'
+use_cache = str(globals().get('COLAB_DRIVE_CACHE', os.environ.get('COLAB_DRIVE_CACHE', '1'))) != '0'
+if use_cache and not os.path.isdir('/content/drive/MyDrive'):
+    try:  # 會跳出「允許存取 Google 雲端硬碟」，按允許就好（每次新機器一次）
+        print('連接 Google 雲端硬碟（模型快取用）：請在跳出的視窗按「允許」', flush=True)
+        from google.colab import drive
+        drive.mount('/content/drive')
+    except Exception as e:
+        print('沒有連上雲端硬碟，這次從網路下載模型：', e, flush=True)
+        use_cache = False
+
 restart_ollama()
 free = subprocess.run('df -h /root | tail -1', shell=True, capture_output=True).stdout.decode().split()
 ram = subprocess.run('free -g | grep Mem', shell=True, capture_output=True).stdout.decode().split()
 print('模型:', MODEL, '| 硬碟剩:', free[3] if len(free) > 3 else '?', '| 記憶體:', (ram[1] + 'G') if len(ram) > 1 else '?', flush=True)
 ts = step('裝 Ollama', ts)
+if use_cache and model_complete(CACHE, MODEL) and not model_complete(LOCAL_MODELS, MODEL):
+    print('從雲端硬碟複製模型（不用從網路下載）…', flush=True)
+    t1 = time.time()
+    try:
+        n = copy_model(CACHE, LOCAL_MODELS, MODEL, log=lambda *a, **k: None)
+        print(f'從雲端硬碟複製: OK，{n / 1024 ** 3:.1f} GB，花了 {round(time.time() - t1)} 秒（每秒 {n / 1024 ** 2 / max(time.time() - t1, 1):.0f} MB）', flush=True)
+    except Exception as e:
+        print('從雲端硬碟複製失敗，改從網路下載：', e, flush=True)
+    ts = step('從雲端硬碟複製', ts)
 # 下載進度寫到檔案（不用 PIPE：進度訊息很多，PIPE 塞滿會讓下載卡住）
 pull_ok, pull_restarts = pull_with_restart(MODEL, lambda m: subprocess.Popen(
     ['ollama', 'pull', m], stdout=open('/content/pull.log', 'w'), stderr=subprocess.STDOUT),
@@ -201,6 +275,18 @@ pull_ok, pull_restarts = pull_with_restart(MODEL, lambda m: subprocess.Popen(
 ts = step('下載模型' + (f'（卡住自動重開 {pull_restarts} 次）' if pull_restarts else ''), ts)
 print('下載模型:', 'OK' if pull_ok else
       open('/content/pull.log', encoding='utf-8', errors='replace').read().replace('\r', '\n').strip()[-300:])
+if use_cache and pull_ok and not model_complete(CACHE, MODEL):
+    # 背景備份到雲端硬碟（不擋住後面的步驟；進度看 /content/cache.log）。備份完下次新機器就不用重新下載
+    def _backup():
+        with open('/content/cache.log', 'a', encoding='utf-8') as f:
+            t1 = time.time()
+            try:
+                n = copy_model(LOCAL_MODELS, CACHE, MODEL, log=lambda *a, **k: None)
+                f.write(f'備份到雲端硬碟完成：{n / 1024 ** 3:.1f} GB，{round(time.time() - t1)} 秒\n')
+            except Exception as e:
+                f.write(f'備份到雲端硬碟失敗：{e}\n')
+    threading.Thread(target=_backup, daemon=True).start()
+    print('正在背景把模型備份到雲端硬碟（colab-qwen-cache，約 37 GB），下次新機器就不用重新下載', flush=True)
 # 有些模型（例如預設的 Qwen4）自己內建 num_ctx，會蓋過上面的 OLLAMA_CONTEXT_LENGTH，
 # 所以另外建一份「同一個模型、只改上下文」的設定（不會多佔硬碟），實際服務用這份
 SERVE = MODEL.split('/')[-1].replace(':', '-') + '-ctx' + CTX
