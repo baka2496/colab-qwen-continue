@@ -332,15 +332,18 @@ for attempt in range(1, 7):  # Cloudflare 有時會回 429（太多人在申請�
     subprocess.run('pkill -f "cloudflared tunnel"', shell=True)
     subprocess.Popen(['/content/cloudflared', 'tunnel', '--url', 'http://127.0.0.1:8096', '--no-autoupdate'],
                      stdout=open('/content/cf.log', 'w'), stderr=subprocess.STDOUT)
-    for _ in range(40):
+    m = None
+    for _ in range(80):  # 拿到網址還不夠，要等到「真的連上 Cloudflare」才算好（12/18 拿到網址卻沒連上，電腦端查不到網址）
         time.sleep(1)
         log = open('/content/cf.log').read()
         m = re.search(r'https://[a-z0-9-]+\.trycloudflare\.com', log)
-        if m or 'provisioning failed' in log:
+        if (m and 'Registered tunnel connection' in log) or 'provisioning failed' in log:
             break
-    if m:
+    if m and 'Registered tunnel connection' in log:
         url = m.group(0)
         break
+    if m:
+        log = '拿到網址但一直沒連上 Cloudflare'
     print(f'通道第 {attempt} 次申請失敗（{log.strip().splitlines()[-1][:80] if log.strip() else "沒回應"}），{20 * attempt} 秒後重試')
     time.sleep(20 * attempt)
 ts = step('建通道', ts)

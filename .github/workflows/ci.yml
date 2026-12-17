@@ -12,13 +12,15 @@ jobs:
           python-version: "3.13"
       - run: pip install -r requirements.txt
       - name: 語法檢查
-        run: python -m py_compile relay/relay.py colab/colab_tunnel_setup.py colab/backup_now.py web-search/web_search_server.py
+        run: python -m py_compile relay/relay.py colab/colab_tunnel_setup.py colab/backup_now.py colab/retunnel.py web-search/web_search_server.py
       - name: Colab 那格可以正確打包
         run: python colab/build_cell.py
       - name: 下載模型卡住會自動重開 Ollama（假的下載）
         run: python colab/test_pull.py
       - name: 模型存雲端硬碟（假的雲端硬碟資料夾）
         run: python colab/test_cache.py
+      - name: 通道要真的連上才算好（假的 cloudflared）
+        run: python colab/test_tunnel.py
       - name: 轉接站離線測試
         run: python relay/test_relay.py
       - name: Telegram 提醒測試（假的 Telegram 伺服器）
