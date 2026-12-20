@@ -3,11 +3,12 @@ import ast, json, os, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 src = open(os.path.join(HERE, 'colab_tunnel_setup.py'), encoding='utf-8').read()
-names = ('manifest_relpath', 'model_files', 'model_complete', 'copy_model')
+names = ('manifest_relpath', 'model_files', 'model_complete', 'copy_file_parallel', 'copy_model')
 funcs = [n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in names]
 g = {'os': os, 'json': json}
 exec(compile(ast.Module(body=funcs, type_ignores=[]), 'colab_tunnel_setup.py', 'exec'), g)
 manifest_relpath, model_complete, copy_model = g['manifest_relpath'], g['model_complete'], g['copy_model']
+copy_file_parallel = g['copy_file_parallel']
 results = []
 
 
@@ -84,5 +85,22 @@ try:
 except FileNotFoundError:
     check('來源不完整時拒絕複製', True)
 
+# 9. 多條連線同時複製（2026-12-20 加速開機）：內容要一模一樣，最後一段不滿一格也要對
+pd = tempfile.mkdtemp()
+data = os.urandom(1_000_003)
+open(j(pd, 'src'), 'wb').write(data)
+copy_file_parallel(j(pd, 'src'), j(pd, 'dst'), workers=8, chunk=65_536)
+check('多條連線複製內容一模一樣', open(j(pd, 'dst'), 'rb').read() == data)
+copy_file_parallel(j(pd, 'src'), j(pd, 'dst1'), workers=1, chunk=65_536)
+check('單條連線也一樣', open(j(pd, 'dst1'), 'rb').read() == data)
+open(j(pd, 'empty'), 'wb').close()
+copy_file_parallel(j(pd, 'empty'), j(pd, 'empty2'))
+check('空檔案也能複製', os.path.getsize(j(pd, 'empty2')) == 0)
+
+# 10. 開機流程的關鍵設定沒被改掉
+check('Ollama 開機不會刪掉複製到一半的檔案（OLLAMA_NOPRUNE）', "OLLAMA_NOPRUNE='1'" in src)
+check('模型已經完整就跳過 pull', 'if model_complete(LOCAL_MODELS, MODEL):' in src and '跳過' in src)
+check('裝 Ollama 在背景跑（和雲端硬碟複製同時）', 'INSTALL = threading.Thread(' in src and 'INSTALL.join()' in src)
+check('備份到雲端硬碟用單條連線', 'workers=1' in src)
 print(f'\n{sum(results)}/{len(results)} 通過')
 sys.exit(0 if all(results) else 1)

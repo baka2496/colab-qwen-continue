@@ -133,10 +133,11 @@ def step(name, since):
 
 
 ts = time.time()
-# 0. 沒裝 Ollama 就先裝（Colab 重開後會不見）
-if subprocess.run('command -v ollama', shell=True, capture_output=True).returncode != 0:
-    subprocess.run('apt-get -qq install -y zstd >/dev/null 2>&1; '
-                   'curl -fsSL https://ollama.com/install.sh | sh >/content/install.log 2>&1', shell=True)
+# 0. 沒裝 Ollama 就先裝（Colab 重開後會不見）。在背景裝：同時等你按雲端硬碟的「允許」、同時從雲端硬碟複製模型
+INSTALL = threading.Thread(target=lambda: subprocess.run('command -v ollama >/dev/null || ('
+    'apt-get -qq install -y zstd >/dev/null 2>&1; '
+    'curl -fsSL https://ollama.com/install.sh | sh >/content/install.log 2>&1)', shell=True), daemon=True)
+INSTALL.start()
 
 # 1. 重開 Ollama，讓上下文長度生效
 os.environ['OLLAMA_HOST'] = '127.0.0.1:8095'
@@ -145,7 +146,9 @@ os.environ['OLLAMA_HOST'] = '127.0.0.1:8095'
 def restart_ollama():
     subprocess.run('pkill -f "ollama serve"', shell=True)
     time.sleep(3)
-    subprocess.Popen(['ollama', 'serve'], env=dict(os.environ, OLLAMA_CONTEXT_LENGTH=CTX, OLLAMA_KEEP_ALIVE='-1'),
+    # OLLAMA_NOPRUNE：Ollama 開機時會刪掉「沒被模型清單用到」的檔案，從雲端硬碟複製到一半的檔案也會被刪
+    subprocess.Popen(['ollama', 'serve'], env=dict(os.environ, OLLAMA_CONTEXT_LENGTH=CTX, OLLAMA_KEEP_ALIVE='-1',
+                                                   OLLAMA_NOPRUNE='1'),
                      stdout=open('/content/ollama.log', 'a'), stderr=subprocess.STDOUT)
     time.sleep(5)
 
@@ -215,7 +218,31 @@ def model_complete(root, model):
                                for p, n in files)
 
 
-def copy_model(src, dst, model, log=print):
+def copy_file_parallel(s, d, workers=8, chunk=64 * 1024 ** 2):
+    """大檔案切成一段一段，多條連線同時讀（雲端硬碟單條連線約每秒 53 MB，2026-12-20 實測）。
+    每段各自開檔、seek 到自己的位置，任何系統都能用。"""
+    from concurrent.futures import ThreadPoolExecutor
+    size = os.path.getsize(s)
+    with open(d, 'wb') as f:
+        f.truncate(size)
+
+    def one(off):
+        with open(s, 'rb') as fi, open(d, 'r+b') as fo:
+            fi.seek(off)
+            fo.seek(off)
+            left = min(chunk, size - off)
+            while left > 0:
+                buf = fi.read(min(left, 8 * 1024 ** 2))
+                if not buf:
+                    raise OSError(f'{s} 讀到一半就沒了（位置 {off}）')
+                fo.write(buf)
+                left -= len(buf)
+
+    with ThreadPoolExecutor(workers) as ex:
+        list(ex.map(one, range(0, size, chunk)))  # list() 讓任何一段的錯誤都丟出來
+
+
+def copy_model(src, dst, model, log=print, workers=8):
     """把一個模型從 src 複製到 dst（兩邊都是 Ollama 的 models 資料夾）。
     先寫成 .part 再改名，最後才放模型清單：中途斷掉，下次會當作「沒有快取」，不會拿到壞掉的檔案。
     大小已經對的檔案跳過。回傳複製了多少 bytes。"""
@@ -229,7 +256,10 @@ def copy_model(src, dst, model, log=print):
         if os.path.isfile(d) and os.path.getsize(d) == size:
             continue
         os.makedirs(os.path.dirname(d), exist_ok=True)
-        shutil.copyfile(s, d + '.part')
+        if size >= 256 * 1024 ** 2 and workers > 1:
+            copy_file_parallel(s, d + '.part', workers)
+        else:
+            shutil.copyfile(s, d + '.part')
         if os.path.getsize(d + '.part') != size:
             raise OSError(f'{rel} 複製後大小不對')
         os.replace(d + '.part', d)
@@ -254,34 +284,57 @@ if use_cache and not os.path.isdir('/content/drive/MyDrive'):
         print('沒有連上雲端硬碟，這次從網路下載模型：', e, flush=True)
         use_cache = False
 
+ts = step('連雲端硬碟（等你按允許）', ts)
+# 從雲端硬碟複製跟裝 Ollama 同時進行
+restore = {}
+if use_cache and model_complete(CACHE, MODEL) and not model_complete(LOCAL_MODELS, MODEL):
+    print('從雲端硬碟複製模型（不用從網路下載），同時安裝 Ollama…', flush=True)
+
+    def _restore():
+        t1 = time.time()
+        try:
+            n = copy_model(CACHE, LOCAL_MODELS, MODEL, log=lambda *a, **k: None)
+            restore['msg'] = (f'從雲端硬碟複製: OK，{n / 1024 ** 3:.1f} GB，花了 {round(time.time() - t1)} 秒'
+                              f'（每秒 {n / 1024 ** 2 / max(time.time() - t1, 1):.0f} MB，8 條連線）')
+        except Exception as e:
+            restore['msg'] = f'從雲端硬碟複製失敗，改從網路下載：{e}'
+        restore['sec'] = round(time.time() - t1)
+
+    RESTORE = threading.Thread(target=_restore, daemon=True)
+    RESTORE.start()
+else:
+    RESTORE = None
+INSTALL.join()
 restart_ollama()
 free = subprocess.run('df -h /root | tail -1', shell=True, capture_output=True).stdout.decode().split()
 ram = subprocess.run('free -g | grep Mem', shell=True, capture_output=True).stdout.decode().split()
 print('模型:', MODEL, '| 硬碟剩:', free[3] if len(free) > 3 else '?', '| 記憶體:', (ram[1] + 'G') if len(ram) > 1 else '?', flush=True)
 ts = step('裝 Ollama', ts)
-if use_cache and model_complete(CACHE, MODEL) and not model_complete(LOCAL_MODELS, MODEL):
-    print('從雲端硬碟複製模型（不用從網路下載）…', flush=True)
-    t1 = time.time()
-    try:
-        n = copy_model(CACHE, LOCAL_MODELS, MODEL, log=lambda *a, **k: None)
-        print(f'從雲端硬碟複製: OK，{n / 1024 ** 3:.1f} GB，花了 {round(time.time() - t1)} 秒（每秒 {n / 1024 ** 2 / max(time.time() - t1, 1):.0f} MB）', flush=True)
-    except Exception as e:
-        print('從雲端硬碟複製失敗，改從網路下載：', e, flush=True)
-    ts = step('從雲端硬碟複製', ts)
-# 下載進度寫到檔案（不用 PIPE：進度訊息很多，PIPE 塞滿會讓下載卡住）
-pull_ok, pull_restarts = pull_with_restart(MODEL, lambda m: subprocess.Popen(
-    ['ollama', 'pull', m], stdout=open('/content/pull.log', 'w'), stderr=subprocess.STDOUT),
-    models_size, restart_ollama)  # 已下載過會很快
-ts = step('下載模型' + (f'（卡住自動重開 {pull_restarts} 次）' if pull_restarts else ''), ts)
-print('下載模型:', 'OK' if pull_ok else
-      open('/content/pull.log', encoding='utf-8', errors='replace').read().replace('\r', '\n').strip()[-300:])
+if RESTORE:
+    RESTORE.join()
+    print(restore.get('msg'), flush=True)
+    steps.append(f"從雲端硬碟複製 {restore.get('sec')} 秒（和裝 Ollama 同時）")
+    restart_ollama()  # Ollama 是在複製途中開的，重開一次確保它認得剛放好的模型清單（約 8 秒）
+    ts = time.time()
+if model_complete(LOCAL_MODELS, MODEL):
+    # 模型檔案已經齊全、大小都對（剛從雲端硬碟複製，或這台機器之前下載過）：不用再 pull（pull 會重新檢查 34 GB，要 1 分鐘）
+    pull_ok = True
+    print('下載模型: 已經有完整的模型，跳過', flush=True)
+else:
+    # 下載進度寫到檔案（不用 PIPE：進度訊息很多，PIPE 塞滿會讓下載卡住）
+    pull_ok, pull_restarts = pull_with_restart(MODEL, lambda m: subprocess.Popen(
+        ['ollama', 'pull', m], stdout=open('/content/pull.log', 'w'), stderr=subprocess.STDOUT),
+        models_size, restart_ollama)
+    ts = step('下載模型' + (f'（卡住自動重開 {pull_restarts} 次）' if pull_restarts else ''), ts)
+    print('下載模型:', 'OK' if pull_ok else
+          open('/content/pull.log', encoding='utf-8', errors='replace').read().replace('\r', '\n').strip()[-300:])
 if use_cache and pull_ok and not model_complete(CACHE, MODEL):
     # 背景備份到雲端硬碟（不擋住後面的步驟；進度看 /content/cache.log）。備份完下次新機器就不用重新下載
     def _backup():
         with open('/content/cache.log', 'a', encoding='utf-8') as f:
             t1 = time.time()
             try:
-                n = copy_model(LOCAL_MODELS, CACHE, MODEL, log=lambda *a, **k: None)
+                n = copy_model(LOCAL_MODELS, CACHE, MODEL, log=lambda *a, **k: None, workers=1)  # 寫雲端硬碟用單條
                 f.write(f'備份到雲端硬碟完成：{n / 1024 ** 3:.1f} GB，{round(time.time() - t1)} 秒\n')
             except Exception as e:
                 f.write(f'備份到雲端硬碟失敗：{e}\n')
