@@ -102,5 +102,11 @@ check('Ollama 開機不會刪掉複製到一半的檔案（OLLAMA_NOPRUNE）', "
 check('模型已經完整就跳過 pull', 'if model_complete(LOCAL_MODELS, MODEL):' in src and '跳過' in src)
 check('裝 Ollama 在背景跑（和雲端硬碟複製同時）', 'INSTALL = threading.Thread(' in src and 'INSTALL.join()' in src)
 check('備份到雲端硬碟用單條連線', 'workers=1' in src)
+# 2026-12-21：網路下載每秒 358 MB、雲端硬碟只有 59 MB，所以預設直接下載，不用等你按雲端硬碟的「允許」
+check('預設直接從網路下載（不先連雲端硬碟）', "os.environ.get('COLAB_DRIVE_CACHE', 'auto')" in src
+      and "if DRIVE_MODE == '1' and mount_drive()" in src)
+check('網路太慢才改雲端硬碟', 'if pull_ok is None:' in src and 'DRIVE_FALLBACK_MB' in src)
+import re as _re
+check('最上層沒有直接連雲端硬碟', not _re.search(r'^drive\.mount\(', src, _re.M))
 print(f'\n{sum(results)}/{len(results)} 通過')
 sys.exit(0 if all(results) else 1)

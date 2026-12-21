@@ -96,6 +96,34 @@ s = FakeServer(10, [100], fail=True)
 ok, n = pull_with_restart('m', s.start_pull, s.size, s.restart, sleep=s.tick, log=log)
 check('下載失敗會回報失敗、不亂重開', (not ok) and n == 0)
 
+# 5b. 網路下載太慢（第一分鐘每分鐘 1 GB < 每秒 40 MB）：停掉、回傳 None，讓外面改從雲端硬碟複製
+s = FakeServer(37000, [1000])
+ok, n = pull_with_restart('m', s.start_pull, s.size, s.restart, sleep=s.tick, log=log, min_rate=40 * 1024 ** 2)
+check('網路太慢會停掉、交給雲端硬碟', ok is None and n == 0 and s.killed == 1 and s.restarts == 0,
+      f'ok={ok} 停掉={s.killed}')
+check('太慢時有印出中文說明', any('網路下載太慢' in x for x in logs), logs[-1] if logs else '沒有訊息')
+
+# 5c. 網路夠快（2026-12-21 實測每秒 358 MB ≈ 每分鐘 21 GB）：不會被當成太慢
+s = FakeServer(37000, [21000])
+ok, n = pull_with_restart('m', s.start_pull, s.size, s.restart, sleep=s.tick, log=log, min_rate=40 * 1024 ** 2)
+check('網路夠快就直接下載完', ok is True and n == 0 and s.killed == 0, f'ok={ok}')
+
+# 5d. 太慢的判斷只看第一分鐘：之後卡住還是用「重開 Ollama」處理，不會中途改雲端硬碟
+s = FakeServer(37000, [21000])
+STALL_AT = 20000 * 1024 ** 2
+
+
+def tick_late_stall(_):
+    if s.round > 0 or s.done < STALL_AT:
+        s.done = min(s.total, s.done + 21000 * 1024 ** 2)
+    else:
+        s.done += 1024 ** 2
+
+
+ok, n = pull_with_restart('m', s.start_pull, s.size, s.restart, sleep=tick_late_stall, log=log,
+                          min_rate=40 * 1024 ** 2)
+check('後面卡住照樣重開 Ollama，不改雲端硬碟', ok is True and n == 1, f'ok={ok} 重開={n}')
+
 # 6. models_size 不把「預留但還沒寫」的空間算進去
 if hasattr(os.stat(__file__), 'st_blocks'):
     d = tempfile.mkdtemp()
