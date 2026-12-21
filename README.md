@@ -97,7 +97,7 @@ Continue 會顯示中文提示，轉接站也會自動幫你打開 Colab 網頁�
 | 指令 | 內容 | 需要 |
 |---|---|---|
 | `python relay/test_relay.py` | 轉接站：沒網址、網址失效、只讀最新網址、路徑限制、提醒開關、Colab 關了不提醒 | 不用網路 |
-| `python relay/test_telegram.py` | Telegram：綁定、/on /off /status、陌生人和群組不理、斷線／恢復通知、紀錄不含 token | 不用網路 |
+| `python relay/test_telegram.py` | Telegram：綁定、/on /off /status、陌生人和群組不理、斷線通知（恢復不通知）、紀錄不含 token | 不用網路 |
 | `python tools/check_no_secrets.py` | 檔案裡沒有密碼、真的網址、筆記本 ID、個人路徑 | 不用網路 |
 | `python web-search/test_tools.py` | 搜尋引擎清單有效、讀網頁每段不超過上限 | 網路 |
 | `python web-search/test_search_10.py` | 10 題中英文搜尋都有結果 | 網路 |

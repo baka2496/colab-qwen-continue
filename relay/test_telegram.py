@@ -102,7 +102,7 @@ relay.notify(relay.REMIND_TITLE, relay.REMIND_TEXT.format(m=60, page="https://co
 check("提醒傳到 Telegram", len(sent) == n + 1 and "Colab 該點一下了" in sent[-1]["text"] and "/off" in sent[-1]["text"])
 check("沒有開電腦小視窗", not relay._popup_open.is_set())
 
-# 8. Colab 斷線／恢復要通知；到提醒時間但 Colab 已關不提醒；關掉提醒後斷線也不通知
+# 8. Colab 斷線要通知、恢復不通知；到提醒時間但 Colab 已關不提醒；關掉提醒後斷線也不通知
 alive = {"v": True}
 relay.colab_alive = lambda url, key: alive["v"]
 relay.read_endpoint = lambda force=False: ("https://this-tunnel-does-not-exist-xyz.trycloudflare.com/v1", "k")
@@ -118,15 +118,15 @@ check("Colab 斷線會通知", len(sent) == n + 1 and "Colab 斷線了" in sent[
 relay.remind_tick(t + 3700)           # 到提醒時間但 Colab 關著 → 不提醒
 check("Colab 關著不提醒點一下", len(sent) == n + 1)
 alive["v"] = True
-relay.remind_tick(t + 4100)           # 恢復 → 通知
-check("Colab 恢復會通知", len(sent) == n + 2 and "Colab 好了" in sent[-1]["text"])
+relay.remind_tick(t + 4100)           # 恢復 → 不通知（2026-12-21 使用者說不要這個通知）
+check("Colab 恢復不跳通知", len(sent) == n + 1 and not any("Colab 好了" in m["text"] for m in sent))
 relay._state["since"] = t + 4100
 relay.remind_tick(t + 4100 + 3600)    # 活著且滿 60 分鐘 → 提醒
-check("滿 60 分鐘提醒點一下", len(sent) == n + 3 and "該點一下" in sent[-1]["text"])
+check("滿 60 分鐘提醒點一下", len(sent) == n + 2 and "該點一下" in sent[-1]["text"])
 relay.set_reminders(False)
 alive["v"] = False
 relay.remind_tick(t + 9000)
-check("關掉提醒後斷線也不通知", len(sent) == n + 3)
+check("關掉提醒後斷線也不通知", len(sent) == n + 2)
 relay.set_reminders(True)
 tg.shutdown()
 

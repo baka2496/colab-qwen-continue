@@ -298,7 +298,7 @@ _probe = {"last": 0.0}
 
 
 def remind_tick(now):
-    """檢查一次：Colab 斷線／恢復就通知；到了提醒時間、Colab 還開著就提醒。"""
+    """檢查一次：Colab 斷線就通知（恢復只記紀錄）；到了提醒時間、Colab 還開著就提醒。"""
     url, key = read_endpoint()  # 每次都看一下：Colab 重開會換新網址，那就重新計時
     due = reminders_on() and remind_due(now, _state["since"], REMIND_EVERY)
     if url and (due or now - _probe["last"] >= PROBE_EVERY):
@@ -307,8 +307,9 @@ def remind_tick(now):
         _state["alive"] = alive
         if reminders_on() and before is True and not alive:
             notify("Colab 斷線了", "要繼續用的話，回電腦打開 Colab，按「重新連線」→「全部執行」，約 7 分鐘後就能用。\n" + COLAB_PAGE)
-        elif reminders_on() and before is False and alive:
-            notify("Colab 好了", "已經重新連上，可以用了。")
+        elif before is False and alive:
+            # 2026-12-21 使用者說不要「Colab 好了」這個通知：恢復時只記紀錄，不跳視窗、不傳手機
+            log("Colab 重新連上了（不通知）")
     if not due:
         return
     if url and _state.get("alive"):  # Colab 已經關了就不吵你
