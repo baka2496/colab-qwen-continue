@@ -504,6 +504,10 @@ def env_line(u, k):
     return "[IO.File]::WriteAllText(\"$HOME\\.continue\\.env\", \"COLAB_QWEN_URL=%s/v1`nCOLAB_QWEN_KEY=%s`n\")" % (u, k)
 
 
+def tw_now():  # Colab 機器用 UTC，印台灣時間才不會看不懂（12/22 印出 18:13 其實是 02:13）
+    return time.strftime('%H:%M', time.gmtime(time.time() + 8 * 3600))
+
+
 def watch(u, k, check=public_ok, retunnel=new_tunnel, sleep=time.sleep, clock=time.time, log=print,
           every=60, fails_needed=3, beat_every=1800, max_rounds=None):
     """一直跑；回傳最後的網址（只有測試會設 max_rounds 讓它停）。"""
@@ -518,7 +522,7 @@ def watch(u, k, check=public_ok, retunnel=new_tunnel, sleep=time.sleep, clock=ti
             fails += 1
             if fails >= need:
                 need = min(need * 2, 30)  # 重建後還是不通（可能是檢查本身被擋）就拉長間隔，避免網址一直換
-                log(time.strftime('%H:%M') + f' 通道連 {fails} 次不通，重建中…', flush=True)
+                log(tw_now() + f' 通道連 {fails} 次不通，重建中…', flush=True)
                 nu = retunnel()
                 if nu:
                     u, fails = nu, 0
@@ -526,7 +530,7 @@ def watch(u, k, check=public_ok, retunnel=new_tunnel, sleep=time.sleep, clock=ti
                     log(env_line(u, k), flush=True)
         if clock() - last_beat >= beat_every:
             last_beat = clock()
-            log(time.strftime('%H:%M') + f' 還在守門，已 {round((last_beat - start) / 60)} 分鐘，通道{"正常" if fails == 0 else "不通"}',
+            log(tw_now() + f' 還在守門，已 {round((last_beat - start) / 60)} 分鐘，通道{"正常" if fails == 0 else "不通"}',
                 flush=True)
     return u
 

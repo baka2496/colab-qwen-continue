@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = open(os.path.join(HERE, 'colab_tunnel_setup.py'), encoding='utf-8').read()
 ns = {'time': time, 'public_ok': None, 'new_tunnel': None}
 for node in ast.parse(SRC).body:
-    if isinstance(node, ast.FunctionDef) and node.name in ('watch', 'env_line'):
+    if isinstance(node, ast.FunctionDef) and node.name in ('watch', 'env_line', 'tw_now'):
         exec(compile(ast.Module([node], []), 'colab_tunnel_setup.py', 'exec'), ns)
 watch, env_line = ns['watch'], ns['env_line']
 URL1 = 'https://old-dead-one.trycloudflare.com'
@@ -71,6 +71,10 @@ class TestWatch(unittest.TestCase):
         _, logs, _ = run([True] * 65)
         beats = [x for x in logs if '還在守門' in x]
         self.assertEqual(len(beats), 2)  # 65 分鐘只印 2 行，輸出不會越來越長
+
+    def test_taiwan_time(self):
+        self.assertNotIn("time.strftime('%H:%M') +", SRC)  # 不能印 UTC
+        self.assertEqual(ns['tw_now'](), time.strftime('%H:%M', time.gmtime(time.time() + 8 * 3600)))
 
     def test_runs_forever_by_default(self):
         tree = ast.parse(SRC)
