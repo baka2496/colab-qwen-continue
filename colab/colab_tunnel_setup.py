@@ -470,3 +470,70 @@ print('KEY', key)
 print('\n電腦上的自動轉接站會自己讀到下面這行（筆記本自動存檔後約 1 分鐘內），不用手動貼：' if url else
       '\n通道沒建好，請再按一次這格的執行鍵：')
 print("[IO.File]::WriteAllText(\"$HOME\\.continue\\.env\", \"COLAB_QWEN_URL=%s/v1`nCOLAB_QWEN_KEY=%s`n\")" % (url, key))
+
+
+# 5. 守門：主格子不結束，一直保持「執行中」（2026-12-22 使用者要 Colab 不要閒置斷線）
+#    據說 Colab 只在「沒有程式在跑」時才算閒置（Google 沒公開寫，未確認）。
+#    順便每分鐘檢查通道，連 3 次不通就自己重建，印出新網址（轉接站讀筆記本裡「最後一個」網址）。
+#    要跑別的格子：先按這格的停止鍵，Qwen 不會停（Ollama、密碼門、通道都在背景）。
+def new_tunnel():
+    subprocess.run('pkill -f "cloudflared tunnel"', shell=True)
+    subprocess.Popen(['/content/cloudflared', 'tunnel', '--url', 'http://127.0.0.1:8096', '--no-autoupdate'],
+                     stdout=open('/content/cf.log', 'w'), stderr=subprocess.STDOUT)
+    for _ in range(80):
+        time.sleep(1)
+        log = open('/content/cf.log').read()
+        m = re.search(r'https://[a-z0-9-]+\.trycloudflare\.com', log)
+        if m and 'Registered tunnel connection' in log:
+            return m.group(0)
+        if 'provisioning failed' in log:
+            return None
+    return None
+
+
+def public_ok(u, k):
+    try:
+        req = urllib.request.Request(u + '/v1/models', headers={'Authorization': 'Bearer ' + k,
+                                                                'User-Agent': 'colab-qwen-watchdog'})
+        return urllib.request.urlopen(req, timeout=20).status == 200
+    except Exception:
+        return False
+
+
+def env_line(u, k):
+    return "[IO.File]::WriteAllText(\"$HOME\\.continue\\.env\", \"COLAB_QWEN_URL=%s/v1`nCOLAB_QWEN_KEY=%s`n\")" % (u, k)
+
+
+def watch(u, k, check=public_ok, retunnel=new_tunnel, sleep=time.sleep, clock=time.time, log=print,
+          every=60, fails_needed=3, beat_every=1800, max_rounds=None):
+    """一直跑；回傳最後的網址（只有測試會設 max_rounds 讓它停）。"""
+    fails, need, last_beat, start, n = 0, fails_needed, clock(), clock(), 0
+    log(f'守門中：這格會一直顯示執行中（防閒置），每 {every} 秒檢查通道。要跑別格請先按停止，Qwen 不會停。', flush=True)
+    while max_rounds is None or n < max_rounds:
+        n += 1
+        sleep(every)
+        if u and check(u, k):
+            fails, need = 0, fails_needed
+        else:
+            fails += 1
+            if fails >= need:
+                need = min(need * 2, 30)  # 重建後還是不通（可能是檢查本身被擋）就拉長間隔，避免網址一直換
+                log(time.strftime('%H:%M') + f' 通道連 {fails} 次不通，重建中…', flush=True)
+                nu = retunnel()
+                if nu:
+                    u, fails = nu, 0
+                    log('新網址 URL', u, flush=True)
+                    log(env_line(u, k), flush=True)
+        if clock() - last_beat >= beat_every:
+            last_beat = clock()
+            log(time.strftime('%H:%M') + f' 還在守門，已 {round((last_beat - start) / 60)} 分鐘，通道{"正常" if fails == 0 else "不通"}',
+                flush=True)
+    return u
+
+
+KEEP_RUNNING = str(globals().get('COLAB_KEEP_RUNNING', os.environ.get('COLAB_KEEP_RUNNING', '1'))) != '0'
+if KEEP_RUNNING and url and not globals().get('COLAB_NO_WATCH'):
+    try:
+        watch(url, key)
+    except KeyboardInterrupt:
+        print('已停止守門（Qwen 還在跑）。注意：沒在執行的話 Colab 可能會因閒置斷線。')

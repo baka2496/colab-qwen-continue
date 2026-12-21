@@ -21,6 +21,8 @@ jobs:
         run: python colab/test_cache.py
       - name: 通道要真的連上才算好（假的 cloudflared）
         run: python colab/test_tunnel.py
+      - name: 守門迴圈測試
+        run: python colab/test_watch.py
       - name: 轉接站離線測試
         run: python relay/test_relay.py
       - name: Telegram 提醒測試（假的 Telegram 伺服器）
