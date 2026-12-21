@@ -1,36 +1,36 @@
-# Colab 免費 GPU × VS Code Continue：自動重連＋免費上網
+# Colab 免費 GPU × VS Code Continue：自動重連＋免費上網＋看圖
 
-在 Google Colab 的 GPU 上跑大模型（預設 Qwen4-35B-A3B 無審查版 `eriktonon/qwen4-uncensored:35b-a3b`，用 Ollama），
-在自己電腦的 VS Code 裡用 [Continue](https://www.continue.dev/) 寫程式，而且：
+![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
+![Ollama](https://img.shields.io/badge/Ollama-Qwen4--35B--A3B-0F172A)
+![VS Code](https://img.shields.io/badge/VS_Code-Continue-007ACC?logo=visualstudiocode&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-10B981)
 
-- **Colab 重開不用改設定**：Colab 每次重開，連線網址和密碼都會變。電腦上的「轉接站」會自己去
-  Google 雲端硬碟同步下來的筆記本檔裡，讀出最新的網址和密碼。
-- **有密碼門**：外面一定要帶正確密碼才連得到模型。
-- **回答慢也不會斷**：Cloudflare 免費通道 100 秒沒資料就會斷，Colab 端每 15 秒送一次保活訊號。
-- **自動處理常見狀況**：Cloudflare 回「太多人申請」(429) 會自動等一下重試；沒分到 GPU 會自動刪掉那台
-  CPU 執行階段，你只要再按一次「全部執行」。
-- **免費上網搜尋＋讀網頁**：不用帳號、不用 API key。讀網頁一次只給約 3000 字正文，避免塞爆模型的記憶。
-- **操作瀏覽器**（Playwright MCP，要切到 Continue 的 Agent 模式）：Qwen 可以自己開網頁、點、填表。
-  會開一個獨立的 Chrome 視窗（設定檔在 `~/.continue/playwright-profile`），跟你平常的 Chrome 分開；
-  要登入的網站請自己在那個視窗登入。2026-12-06 在 L4 實測讀網頁、點連結、填表單（對照網頁實際欄位值）三項都成功，
-  每項 10～55 秒，提示最多約 8000 token（當時上下文 128K）。它偶爾會講錯細節（例如說 example.com 沒有 h1，其實有），重要的事請自己看一下網頁。
-- **看圖**：Qwen4 本身就看得懂圖（Ollama 顯示有 vision 能力），Continue 設定已開 `image_input`，可以直接把圖片貼進對話；
-  瀏覽器工具設成會回傳截圖（`--image-responses allow`）。2026-12-06 實測：經轉接站傳圖，標題和表格數字都讀對；
-  瀏覽器截圖（約 1000 token）傳給它，7 個表單欄位和 3 個尺寸選項全對（對照網頁原始碼）。
+> **把 Google Colab GPU 變成你本機 VS Code Continue 的專屬大模型後端（預設 `eriktonon/qwen4-uncensored:35b-a3b`）：Colab 重開完全不用改網址、回答再久也不斷線，還內建免費上網搜尋、看圖與 Playwright 操作網頁。**
 
-## 架構
+![Colab GPU × VS Code Continue 自動重連架構](docs/overview.png)
 
+## 一眼看懂核心亮點
+
+| 痛點 | 這個專案的解法 |
+| --- | --- |
+| **Colab 每次重開網址密碼都換** | 電腦上的「轉接站（`relay.py`）」開機自啟，自動從 Google 雲端硬碟同步的筆記本裡讀出最新網址與密碼，VS Code 永遠只連固定位址 `http://127.0.0.1:8097/v1`。 |
+| **Cloudflare 100 秒沒回應就斷線** | Colab 端設有獨立密碼門並每 15 秒送保活訊號；主格子會持續每分鐘檢查通道、連 3 次不通自動重建，下載卡住也會自動重開 Ollama。 |
+| **開源模型不能上網、看不懂網頁** | 附**免費上網搜尋＋分段讀網頁**（免 API Key，單次限約 3000 字不塞爆上下文）、**Playwright 瀏覽器操作**（開網頁、點擊、填表並截圖回傳）與**直接看圖**能力。 |
+| **Colab 閒置約 2 小時會自動斷線** | 主格子跑完持續執行防閒置，並附 **Telegram 提醒**（開著時每 60 分鐘提醒點一下網頁，斷線立即通知），遵守 Google 規定、不做自動點擊外掛。 |
+
+## 系統連線架構
+
+```mermaid
+flowchart LR
+    IDE["VS Code (Continue)\n支援對話、看圖與 Agent 模式"] -->|"固定位址 127.0.0.1:8097/v1"| RELAY["本機轉接站 relay.py\n自動從雲端硬碟筆記本讀新網址＋密碼"]
+    RELAY -->|"HTTPS + 密碼門驗證"| CF["Cloudflare 免費通道\n(每次重開動態變換)"]
+    CF -->|"每 15 秒保活 + 通道自動重建"| COLAB["Google Colab GPU\n密碼門(8096) → Ollama(8095) → 模型"]
+    IDE -.->|"MCP 工具"| TOOLS["免費上網搜尋 / Playwright 瀏覽器"]
+    RELAY -.->|"每 60 分提醒 / 斷線通知"| TG["Telegram Bot"]
 ```
-VS Code（Continue）
-   │  http://127.0.0.1:8097/v1（固定不變）
-   ▼
-轉接站 relay/relay.py（你的電腦，開機自動啟動）
-   │  從雲端硬碟裡的筆記本讀出最新網址＋密碼
-   ▼
-Cloudflare 免費通道（每次重開網址都不同）
-   ▼
-Colab：密碼門（8096）→ Ollama（8095）→ 模型（GPU）
-```
+
+- **瀏覽器實測紀錄**：2026-12-06 在 L4 實測讀網頁、點連結、填表單（對照網頁實際欄位值）三項皆成功，每項 10～55 秒；需登入的網站可在獨立 Chrome 設定檔（`~/.continue/playwright-profile`）登入。重要細節仍請自行核對網頁。
+- **看圖實測紀錄**：Qwen4 支援原生 vision，Continue 已啟用 `image_input` 與 `--image-responses allow`；實測經轉接站傳圖可正確辨識標題、表格數字與表單欄位。
 
 ## 需要
 
