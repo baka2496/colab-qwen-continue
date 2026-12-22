@@ -23,6 +23,8 @@ jobs:
         run: python colab/test_tunnel.py
       - name: 守門迴圈測試
         run: python colab/test_watch.py
+      - name: 開機暖機測試
+        run: python colab/test_warmup.py
       - name: 轉接站離線測試
         run: python relay/test_relay.py
       - name: Telegram 提醒測試（假的 Telegram 伺服器）

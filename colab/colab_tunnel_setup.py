@@ -403,6 +403,43 @@ try:
     steps.append(f'載入模型 {round(time.time() - t1)} 秒')
 except Exception as e:
     print('模型載入失敗:', e)
+
+
+# 暖機：上面的「載入」只載一半，放在一般記憶體的部分要等第一次用到才從硬碟讀
+# （2026-12-22 實測開機後第一題 174 token 就等 62 秒，之後不到 1 秒）。開機時先在背景問一題，使用者就不用等
+# 只問一題短的不夠：短暖機後第一次讀 8000 token 每秒只有 266，第二次就 583，所以先把模型檔整個讀進記憶體
+def read_into_ram(paths, chunk=16 * 1024 ** 2):
+    total = 0
+    for p in paths:
+        with open(p, 'rb', buffering=0) as f:
+            while True:
+                n = len(f.read(chunk))
+                if not n:
+                    break
+                total += n
+    return total
+
+
+def warm_up(model, text, paths=(), opener=urllib.request.urlopen, log=print):
+    t = time.time()
+    try:
+        read_into_ram(paths)
+        body = json.dumps({'model': model, 'prompt': text, 'stream': False, 'keep_alive': -1,
+                           'options': {'num_predict': 1}}).encode()
+        opener(urllib.request.Request('http://127.0.0.1:8095/api/generate', data=body,
+                                      headers={'Content-Type': 'application/json'}), timeout=600).read()
+        log(f'暖機完成，花了 {time.time() - t:.0f} 秒，現在第一題不用等了', flush=True)
+        return True
+    except Exception as e:  # 暖機失敗不影響使用，只是第一題會慢
+        log('暖機失敗（不影響使用，第一題會多等約 1 分鐘）:', e, flush=True)
+        return False
+
+
+WARM_FILES = [(os.path.join(LOCAL_MODELS, f), n) for f, n in model_files(LOCAL_MODELS, MODEL) or []]
+if sum(n for _, n in WARM_FILES) > (ram_gb - 8) * 1024 ** 3:  # 記憶體放不下就別讀，讀了也會被擠掉
+    WARM_FILES = []
+threading.Thread(target=warm_up, args=(SERVE, '用一句話說明這段程式在做什麼：\n' + PROXY, [f for f, _ in WARM_FILES]),
+                 daemon=True).start()
 # 讀 Ollama 實際用的上下文（不要只印設定值，之前就是設了沒生效還印出設定值）
 try:
     ps = json.load(urllib.request.urlopen('http://127.0.0.1:8095/api/ps', timeout=30))

@@ -23,15 +23,24 @@ def ask(model, batch, text, n):
                                   'keep_alive': -1, 'options': {'num_batch': batch, 'num_predict': n}})
 
 
+def posts():
+    return sum('POST' in x and 'GIN' in x for x in open('/content/ollama.log', errors='replace'))
+
+
 def main(batches):
     model = call('/api/ps')['models'][0]['name']
     text = urllib.request.urlopen(SRC).read().decode('utf-8')
+    seen = posts()
     for b in batches:
         t = time.time()
         ask(model, b, text[:3000], 8)
         warm = time.time() - t
+        seen += 1
         for _ in range(2):
             r = ask(model, b, text, 64)
+            seen += 1
+            if posts() > seen:  # 2026-12-22 測到一半使用者在用，互搶又一直重新載入，兩邊都變慢
+                sys.exit('有人正在用 Qwen，停止測速（這次數字不準）')
             vram = subprocess.run('nvidia-smi --query-gpu=memory.used --format=csv,noheader', shell=True,
                                   capture_output=True, text=True).stdout.strip()
             print(f"batch {b}: read {r['prompt_eval_count']} tok {r['prompt_eval_count'] / r['prompt_eval_duration'] * 1e9:.0f}/s"
