@@ -1,5 +1,5 @@
 # 測「一次讀多少」（num_batch）對讀長提示速度的影響。在 Colab 終端機跑（會重新載入模型，測的時候別用 Qwen）：
-#   curl -s https://raw.githubusercontent.com/baka2496/colab-qwen-continue/main/colab/bench_batch.py | python3 - 512 1024 2048
+#   curl -s https://raw.githubusercontent.com/baka2496/colab-qwen-relay/main/colab/bench_batch.py | python3 - 512 1024 2048
 import json
 import subprocess
 import sys
@@ -8,7 +8,7 @@ import urllib.request
 import uuid
 
 API = 'http://127.0.0.1:8095'
-SRC = 'https://raw.githubusercontent.com/baka2496/colab-qwen-continue/main/colab/colab_tunnel_setup.py'
+SRC = 'https://raw.githubusercontent.com/baka2496/colab-qwen-relay/main/colab/colab_tunnel_setup.py'
 
 
 def call(path, data=None):

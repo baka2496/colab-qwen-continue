@@ -1,10 +1,10 @@
 # 只把這台 Colab 上已經下載好的模型備份到 Google 雲端硬碟（不重開 Ollama，正在用的連線不會斷）。
 # 用法：在 Colab 新增一格貼下面兩行執行（會跳出「允許存取 Google 雲端硬碟」，按允許）
 #   import urllib.request
-#   exec(urllib.request.urlopen('https://raw.githubusercontent.com/baka2496/colab-qwen-continue/main/colab/backup_now.py').read().decode('utf-8'))
+#   exec(urllib.request.urlopen('https://raw.githubusercontent.com/baka2496/colab-qwen-relay/main/colab/backup_now.py').read().decode('utf-8'))
 import ast, json, os, time, urllib.request
 
-_src = urllib.request.urlopen('https://raw.githubusercontent.com/baka2496/colab-qwen-continue/main/colab/colab_tunnel_setup.py'
+_src = urllib.request.urlopen('https://raw.githubusercontent.com/baka2496/colab-qwen-relay/main/colab/colab_tunnel_setup.py'
                               ).read().decode('utf-8')
 _g = {'os': os, 'json': json}
 _names = ('manifest_relpath', 'model_files', 'model_complete', 'copy_file_parallel', 'copy_model')

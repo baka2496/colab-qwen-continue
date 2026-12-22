@@ -7,7 +7,7 @@
 
 > **把 Google Colab GPU 變成你本機的免費大模型後端（預設 `eriktonon/qwen4-uncensored:35b-a3b`），提供標準 OpenAI 相容端點 `http://127.0.0.1:8097/v1` 給 VS Code Kilo Code 或任何相容編輯器使用：Colab 重開完全不用改網址、開機自動暖機、斷線自動重建通道，還內建免費上網搜尋、看圖與 Playwright 操作瀏覽器。**
 
-> *名稱說明：本專案早期從 VS Code Continue 起家，為避免破壞既有 Colab 一鍵拉取網址而沿用 `colab-qwen-continue` 名稱；目前主力客戶端已改為 **VS Code Kilo Code**，並支援任何可接自訂 OpenAI 相容 API 的工具（舊版 Continue 範例設定仍保留於 `continue/`）。*
+> *原名 `colab-qwen-continue`（早期從 VS Code Continue 起家，舊網址與舊 Colab 拉取連結會由 GitHub 自動轉址到這裡）；目前主力客戶端已改為 **VS Code Kilo Code**，並支援任何可接自訂 OpenAI 相容 API 的工具（舊版 Continue 範例設定仍保留於 `continue/`）。*
 
 ![Colab GPU × Kilo Code 自動重連架構](docs/overview.png)
 
@@ -52,7 +52,7 @@ flowchart LR
    想換模型：在 `import` 那行前面加 `COLAB_MODEL = '模型名稱'`，本機編輯器設定不用改（Colab 端會自動對應）。
    ```python
    import urllib.request
-   exec(urllib.request.urlopen('https://raw.githubusercontent.com/baka2496/colab-qwen-continue/main/colab/colab_tunnel_setup.py').read().decode('utf-8'))
+   exec(urllib.request.urlopen('https://raw.githubusercontent.com/baka2496/colab-qwen-relay/main/colab/colab_tunnel_setup.py').read().decode('utf-8'))
    ```
    （不想連 GitHub 的話：`python colab/build_cell.py` 會產生一整段可直接貼的 `colab/colab_cell.txt`。）
 2. **電腦端**：在專案資料夾執行

@@ -1,5 +1,5 @@
 # 只重建 Cloudflare 通道（模型、密碼門都不動），在主格跑完之後用：
-#   import urllib.request; exec(urllib.request.urlopen('https://raw.githubusercontent.com/baka2496/colab-qwen-continue/main/colab/retunnel.py').read().decode('utf-8'))
+#   import urllib.request; exec(urllib.request.urlopen('https://raw.githubusercontent.com/baka2496/colab-qwen-relay/main/colab/retunnel.py').read().decode('utf-8'))
 # 會沿用主格產生的密碼（變數 key），印出新網址；電腦上的轉接站約 1 分鐘內自己讀到。
 import re
 import subprocess
