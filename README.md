@@ -1,49 +1,55 @@
-# Colab 免費 GPU × VS Code Continue：自動重連＋免費上網＋看圖
+# Colab 免費 GPU × Kilo Code（任意 OpenAI 相容編輯器）：自動重連＋免費上網＋看圖
 
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![Ollama](https://img.shields.io/badge/Ollama-Qwen4--35B--A3B-0F172A)
-![VS Code](https://img.shields.io/badge/VS_Code-Continue-007ACC?logo=visualstudiocode&logoColor=white)
+![Kilo Code](https://img.shields.io/badge/Client-Kilo_Code_%2F_OpenAI_Compatible-007ACC?logo=visualstudiocode&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-10B981)
 
-> **把 Google Colab GPU 變成你本機 VS Code Continue 的專屬大模型後端（預設 `eriktonon/qwen4-uncensored:35b-a3b`）：Colab 重開完全不用改網址、回答再久也不斷線，還內建免費上網搜尋、看圖與 Playwright 操作網頁。**
+> **把 Google Colab GPU 變成你本機的免費大模型後端（預設 `eriktonon/qwen4-uncensored:35b-a3b`），提供標準 OpenAI 相容端點 `http://127.0.0.1:8097/v1` 給 VS Code Kilo Code 或任何相容編輯器使用：Colab 重開完全不用改網址、開機自動暖機、斷線自動重建通道，還內建免費上網搜尋、看圖與 Playwright 操作瀏覽器。**
 
-![Colab GPU × VS Code Continue 自動重連架構](docs/overview.png)
+> *名稱說明：本專案早期從 VS Code Continue 起家，為避免破壞既有 Colab 一鍵拉取網址而沿用 `colab-qwen-continue` 名稱；目前主力客戶端已改為 **VS Code Kilo Code**，並支援任何可接自訂 OpenAI 相容 API 的工具（舊版 Continue 範例設定仍保留於 `continue/`）。*
+
+![Colab GPU × Kilo Code 自動重連架構](docs/overview.png)
 
 ## 一眼看懂核心亮點
 
 | 痛點 | 這個專案的解法 |
 | --- | --- |
-| **Colab 每次重開網址密碼都換** | 電腦上的「轉接站（`relay.py`）」開機自啟，自動從 Google 雲端硬碟同步的筆記本裡讀出最新網址與密碼，VS Code 永遠只連固定位址 `http://127.0.0.1:8097/v1`。 |
-| **Cloudflare 100 秒沒回應就斷線** | Colab 端設有獨立密碼門並每 15 秒送保活訊號；主格子會持續每分鐘檢查通道、連 3 次不通自動重建，下載卡住也會自動重開 Ollama。 |
-| **開源模型不能上網、看不懂網頁** | 附**免費上網搜尋＋分段讀網頁**（免 API Key，單次限約 3000 字不塞爆上下文）、**Playwright 瀏覽器操作**（開網頁、點擊、填表並截圖回傳）與**直接看圖**能力。 |
+| **Colab 每次重開網址密碼都換** | 電腦上的「轉接站（`relay.py`）」開機自啟，自動從 Google 雲端硬碟同步的筆記本裡讀出最新網址與密碼，編輯器永遠只連固定位址 `http://127.0.0.1:8097/v1`。 |
+| **Cloudflare 100 秒斷線與開機暖機久** | Colab 端設有獨立密碼門並每 15 秒送保活訊號、開機時自動在背景暖機；主格子每分鐘巡檢通道，連 3 次不通自動重建，下載卡住也會自動重開 Ollama。 |
+| **開源模型不能上網、看不懂網頁** | 附**免費上網搜尋＋分段讀網頁 MCP**（免 API Key，單次限約 3000 字不塞爆上下文）、微軟官方 **`@playwright/mcp` 瀏覽器操作**（獨立 Edge 設定檔，自己登入一次，模型碰不到密碼）與**直接看圖**能力。 |
 | **Colab 閒置約 2 小時會自動斷線** | 主格子跑完持續執行防閒置，並附 **Telegram 提醒**（開著時每 60 分鐘提醒點一下網頁，斷線立即通知），遵守 Google 規定、不做自動點擊外掛。 |
 
 ## 系統連線架構
 
 ```mermaid
 flowchart LR
-    IDE["VS Code (Continue)\n支援對話、看圖與 Agent 模式"] -->|"固定位址 127.0.0.1:8097/v1"| RELAY["本機轉接站 relay.py\n自動從雲端硬碟筆記本讀新網址＋密碼"]
-    RELAY -->|"HTTPS + 密碼門驗證"| CF["Cloudflare 免費通道\n(每次重開動態變換)"]
-    CF -->|"每 15 秒保活 + 通道自動重建"| COLAB["Google Colab GPU\n密碼門(8096) → Ollama(8095) → 模型"]
-    IDE -.->|"MCP 工具"| TOOLS["免費上網搜尋 / Playwright 瀏覽器"]
+    IDE["VS Code Kilo Code / 任意 OpenAI 相容工具
+支援對話、貼圖看圖、工具呼叫與自動壓縮"] -->|"固定位址 127.0.0.1:8097/v1"| RELAY["本機轉接站 relay.py
+自動從雲端硬碟筆記本讀新網址＋密碼"]
+    RELAY -->|"HTTPS + 密碼門驗證"| CF["Cloudflare 免費通道
+(每次重開動態變換)"]
+    CF -->|"每 15 秒保活 + 自動暖機 + 斷線重建"| COLAB["Google Colab GPU
+密碼門(8096) → Ollama(8095) → 模型"]
+    IDE -.->|"MCP 工具"| TOOLS["免費上網搜尋 / @playwright/mcp (Edge)"]
     RELAY -.->|"每 60 分提醒 / 斷線通知"| TG["Telegram Bot"]
 ```
 
-- **瀏覽器實測紀錄**：2026-12-06 在 L4 實測讀網頁、點連結、填表單（對照網頁實際欄位值）三項皆成功，每項 10～55 秒；需登入的網站可在獨立 Chrome 設定檔（`~/.continue/playwright-profile`）登入。重要細節仍請自行核對網頁。
-- **看圖實測紀錄**：Qwen4 支援原生 vision，Continue 已啟用 `image_input` 與 `--image-responses allow`；實測經轉接站傳圖可正確辨識標題、表格數字與表單欄位。
+- **瀏覽器實測紀錄**：2026-12-06 在 L4 實測讀網頁、點連結、填表單（對照網頁實際欄位值）三項皆成功，每項 10～55 秒；需登入的網站可在獨立瀏覽器設定檔登入，模型不會碰到帳號密碼。重要細節仍請自行核對網頁。
+- **看圖實測紀錄**：Qwen4 支援原生 vision（Kilo Code 開啟 `attachment: true`）；實測經轉接站傳圖可正確辨識標題、表格數字與表單欄位。
 
 ## 需要
 
 - Google Colab（Pro 比較穩，免費版也能試）
 - 電腦裝 [Google 雲端硬碟電腦版](https://www.google.com/drive/download/)（讓筆記本同步到電腦）
-- Windows、Python 3.13、VS Code + Continue 擴充
+- Windows、Python 3.13、VS Code ＋ **Kilo Code**（或任何支援 OpenAI 相容 API 與 MCP 的編輯器／工具）
 
 ## 安裝
 
 1. **Colab 端**：把下面三行貼進 Colab 的一格（每次執行都會抓 GitHub 上最新版，程式更新後不用重貼），
    執行階段類型選 GPU（T4 以上），按執行。大約 7 分鐘（2026-12-07 在 L4 實測 412 秒，其中把模型載進記憶體 112 秒；
    跑完會印出「各步驟」各花幾秒）。
-   想換模型：在 `import` 那行前面加 `COLAB_MODEL = '模型名稱'`，Continue 設定不用改（Colab 端會自動對應）。
+   想換模型：在 `import` 那行前面加 `COLAB_MODEL = '模型名稱'`，本機編輯器設定不用改（Colab 端會自動對應）。
    ```python
    import urllib.request
    exec(urllib.request.urlopen('https://raw.githubusercontent.com/baka2496/colab-qwen-continue/main/colab/colab_tunnel_setup.py').read().decode('utf-8'))
@@ -55,11 +61,53 @@ flowchart LR
    ```
    然後打開 `relay/relay_config.json`，填雲端硬碟裡「Colab Notebooks」資料夾的路徑和 Colab 網址。
    （填資料夾就好：筆記本改名、另存一份都會自動找最近有網址的那份。）
-3. **Continue**：把 `continue/config.example.yaml` 複製成 `~/.continue/config.yaml`，把裡面的路徑換掉。
+3. **連接編輯器（以 Kilo Code 為例）**：編輯 `~/.config/kilo/kilo.jsonc`，把 `baseURL` 指到轉接站 `http://127.0.0.1:8097/v1`，並可視需要掛上免費搜尋與 Playwright MCP（將 `<專案資料夾>` 換成實際路徑）：
+   ```jsonc
+   {
+     "$schema": "https://app.kilo.ai/config.json",
+     "provider": {
+       "colab": {
+         "npm": "@ai-sdk/openai-compatible",
+         "name": "Colab Qwen",
+         "options": {
+           "baseURL": "http://127.0.0.1:8097/v1",
+           "apiKey": "not-needed",
+           "headerTimeout": 600000,
+           "chunkTimeout": 600000
+         },
+         "models": {
+           "qwen4": {
+             "name": "Qwen4 無審查（Colab）",
+             "attachment": true,
+             "tool_call": true,
+             "reasoning": false,
+             "limit": { "context": 131072, "output": 16384 }
+           }
+         }
+       }
+     },
+     "model": "colab/qwen4",
+     "small_model": "colab/qwen4",
+     "compaction": { "auto": true },
+     "mcp": {
+       "servers": {
+         "web-search": {
+           "type": "local",
+           "command": ["<專案資料夾>/.venv/Scripts/python.exe", "<專案資料夾>/web-search/web_search_server.py"]
+         },
+         "browser": {
+           "type": "local",
+           "command": ["npx", "@playwright/mcp@latest", "--browser", "msedge", "--user-data-dir", "<獨立瀏覽器設定檔資料夾>"]
+         }
+       }
+     }
+   }
+   ```
+   > 若使用其他工具（如舊版 VS Code Continue），同樣把 OpenAI 相容端點指向 `http://127.0.0.1:8097/v1` 即可；舊版 Continue 範例設定仍保留在 `continue/config.example.yaml`。
 
 ## Colab 斷線時
 
-Continue 會顯示中文提示，轉接站也會自動幫你打開 Colab 網頁。按「重新連線」→「全部執行」，
+編輯器會收到轉接站回傳的中文斷線提示，轉接站也會自動幫你打開 Colab 網頁。按「重新連線」→「全部執行」，
 等大約 8 分鐘再重送訊息就好。（Google 規定 Colab 要有人在網頁上按才能重開，這一步無法自動。）
 
 - **模型預設直接從網路下載，不用按雲端硬碟「允許」**：2026-12-21 在新 L4 實測，Ollama 網路下載每秒 358 MB（37 GB 約 2 分鐘），
