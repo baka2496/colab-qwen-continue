@@ -94,7 +94,8 @@ finally:
 
 # 7. 直接呼叫 notify：有 token 就傳 Telegram、不跳電腦視窗
 os.environ.update(COLAB_TG_TOKEN="TEST-TOKEN", RELAY_TG_API=f"http://127.0.0.1:{TG_PORT}",
-                  RELAY_TG_CHAT_FILE=chat_file, RELAY_LOG=os.path.join(tmp, "relay2.log"))
+                  RELAY_TG_CHAT_FILE=chat_file, RELAY_LOG=os.path.join(tmp, "relay2.log"),
+                  RELAY_NOTEBOOK=tmp, RELAY_NO_BROWSER="1")
 sys.path.insert(0, HERE)
 import relay  # noqa: E402
 n = len(sent)
@@ -128,6 +129,19 @@ alive["v"] = False
 relay.remind_tick(t + 9000)
 check("關掉提醒後斷線也不通知", len(sent) == n + 2)
 relay.set_reminders(True)
+
+# 9. 筆記本資料夾消失（Google 雲端硬碟沒開）：/status 要提醒，remind_tick 不誤報「Colab 斷線了」
+relay.NOTEBOOK = os.path.join(tmp, "missing_drive_folder")
+relay.AUTO_DRIVE = False
+check("/status 遇到資料夾消失會提醒雲端硬碟", "雲端硬碟" in relay.status_text(), relay.status_text())
+relay._state.update(alive=True, since=t + 10000)
+relay._probe["last"] = 0.0
+alive["v"] = False
+n2 = len(sent)
+relay.remind_tick(t + 10500)
+check("資料夾消失時通知雲端硬碟沒開、不誤報 Colab 斷線",
+      len(sent) == n2 + 1 and "找不到雲端硬碟資料夾" in sent[-1]["text"] and "Colab 斷線了" not in sent[-1]["text"],
+      sent[-1]["text"][:40] if len(sent) > n2 else "沒傳通知")
 tg.shutdown()
 
 print(f"{sum(results)}/{len(results)}", "全部通過" if all(results) else "有失敗")

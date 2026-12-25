@@ -26,11 +26,12 @@ def post(path="/v1/chat/completions"):
 
 
 nb_path = os.path.join(tempfile.mkdtemp(), "nb.ipynb")
+state_dir = tempfile.mkdtemp()
 json.dump(notebook("還沒有網址"), open(nb_path, "w", encoding="utf-8"))
 env = dict(os.environ, RELAY_PORT=str(PORT), RELAY_NOTEBOOK=nb_path, RELAY_NO_BROWSER="1",
-           RELAY_LOG=os.path.join(os.path.dirname(nb_path), "relay.log"),
+           RELAY_LOG=os.path.join(state_dir, "relay.log"),
            RELAY_REMIND_MINUTES="0.02", RELAY_REMIND_CHECK_SECONDS="0.5",
-           RELAY_REMIND_OFF_FILE=os.path.join(os.path.dirname(nb_path), "remind_off"))  # 提醒調成約 1 秒，測得到
+           RELAY_REMIND_OFF_FILE=os.path.join(state_dir, "remind_off"))  # 提醒調成約 1 秒，測得到
 proc = subprocess.Popen([sys.executable, os.path.join(HERE, "relay.py")], env=env)
 try:
     time.sleep(1.5)
@@ -80,6 +81,34 @@ try:
     json.dump(notebook("別的筆記本"), open(os.path.join(folder, "other.ipynb"), "w", encoding="utf-8"))
     st = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/status").read())
     check("別的新筆記本不會蓋掉網址", st["colab_host"] == "renamed-notebook-xyz.trycloudflare.com", st["colab_host"])
+    check("/status 回報資料夾存在", st.get("notebook_folder_ok") is True, str(st))
+
+    # 6b. 模擬 Google 雲端硬碟電腦版關閉（整個筆記本資料夾消失，但記憶體還有舊網址）
+    # 必須回報「雲端硬碟沒開」，不能誤報「Colab 斷線了」，也不能亂開 Colab 網頁
+    open_count_before = open(env["RELAY_LOG"], encoding="utf-8").read().count("幫忙打開 Colab 網頁")
+    hidden_folder = folder + "_hidden"
+    os.rename(folder, hidden_folder)
+    try:
+        st_missing = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/status").read())
+        check("資料夾消失時 /status 回報 false", st_missing.get("notebook_folder_ok") is False, str(st_missing))
+        code, body = post()
+        err = json.loads(body).get("error", {})
+        open_count_after = open(env["RELAY_LOG"], encoding="utf-8").read().count("幫忙打開 Colab 網頁")
+        check(
+            "資料夾消失時回報雲端硬碟沒開（不誤報 Colab 斷線）",
+            code == 503 and err.get("type") == "drive_missing"
+            and "Google 雲端硬碟" in err.get("message", "")
+            and "Colab 斷線了" not in err.get("message", ""),
+            f"{code} {err.get('type')}",
+        )
+        check("資料夾消失時不亂開 Colab 網頁", open_count_after == open_count_before)
+    finally:
+        os.rename(hidden_folder, folder)
+    st_back = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/status").read())
+    check("資料夾回來後 /status 恢復 true", st_back.get("notebook_folder_ok") is True, str(st_back))
+    check("紀錄有記下資料夾消失與恢復",
+          "找不到筆記本資料夾" in open(env["RELAY_LOG"], encoding="utf-8").read()
+          and "筆記本資料夾已恢復" in open(env["RELAY_LOG"], encoding="utf-8").read())
 
     # 7. 每小時提醒：Colab 已經關了（網址連不上）就不跳通知吵人
     time.sleep(4)
@@ -108,6 +137,101 @@ check("不是 JSON 原封不動", relay.add_extra(b"not json") == b"not json")
 check("59 分鐘還不提醒", not relay.remind_due(1000 + 59 * 60, 1000, 3600))
 check("60 分鐘提醒", relay.remind_due(1000 + 60 * 60, 1000, 3600))
 check("設 0 不提醒", not relay.remind_due(10 ** 9, 0, 0))
+
+# 10. 雲端硬碟資料夾遺失時的路徑解析與自動重開恢復（含「先出現舊快取、幾秒後才同步到新網址」）
+import threading  # noqa: E402
+base_tmp = tempfile.mkdtemp()
+missing_dir = os.path.join(base_tmp, "Colab Notebooks")
+relay.NOTEBOOK = missing_dir
+check("資料夾不存在時不會誤退回上層資料夾", relay._notebook_folder() == missing_dir and relay.folder_missing())
+relay.NOTEBOOK = os.path.join(missing_dir, "Qwen.ipynb")
+check("指定 .ipynb 但資料夾不存在時正確辨識", relay._notebook_folder() == missing_dir and relay.folder_missing())
+
+launches = []
+relay.NOTEBOOK = missing_dir
+relay.AUTO_DRIVE = True
+relay.DRIVE_WAIT = 2.5
+relay.DRIVE_POLL = 0.05
+relay.DRIVE_COOLDOWN = 60
+relay.drive_running = lambda: False
+relay.find_google_drive = lambda: "fake-drive.exe"
+relay._state.update(url="https://old-dead-one.trycloudflare.com/v1", key="sk-OLDOLDOLDOLDOLDOLD",
+                    folder_missing=False, last_drive_launch=0.0)
+relay._cache.clear()
+relay.colab_alive = lambda u, k: "this-tunnel-does-not-exist-xyz" in u
+
+
+def fake_launch_sync(exe):
+    launches.append(exe)
+
+    def bg():
+        time.sleep(0.1)
+        os.makedirs(missing_dir, exist_ok=True)
+        # 模擬 Google 雲端硬碟剛掛載時先看到本機舊快取
+        json.dump(notebook(
+            'COLAB_QWEN_URL=https://old-dead-one.trycloudflare.com/v1`n'
+            'COLAB_QWEN_KEY=sk-OLDOLDOLDOLDOLDOLD`n'),
+            open(os.path.join(missing_dir, "Qwen.ipynb"), "w", encoding="utf-8"))
+        time.sleep(0.35)
+        # 模擬幾秒後雲端硬碟同步完畢，更新成新網址
+        json.dump(notebook(
+            'COLAB_QWEN_URL=https://this-tunnel-does-not-exist-xyz.trycloudflare.com/v1`n'
+            'COLAB_QWEN_KEY=sk-NEWNEWNEWNEWNEWNEW`n'),
+            open(os.path.join(missing_dir, "Qwen.ipynb"), "w", encoding="utf-8"))
+
+    threading.Thread(target=bg, daemon=True).start()
+
+
+relay.launch_google_drive = fake_launch_sync
+st, tried = relay.try_recover_drive(dead_url="https://old-dead-one.trycloudflare.com/v1")
+check("自動啟動雲端硬碟並等到同步出新網址",
+      st == "recovered" and tried is True and len(launches) == 1
+      and "this-tunnel-does-not-exist-xyz" in (relay._state["url"] or ""),
+      f"{st}, tried={tried}, url={relay._state['url']}")
+
+# 10b. 啟動後資料夾出現、但一直還是舊網址 → 回 still_stale
+stale_dir = os.path.join(base_tmp, "Stale Notebooks")
+relay.NOTEBOOK = stale_dir
+relay.DRIVE_WAIT = 0.25
+relay._state.update(url="https://old-dead-one.trycloudflare.com/v1", key="sk-OLDOLDOLDOLDOLDOLD",
+                    folder_missing=False, last_drive_launch=0.0)
+relay._cache.clear()
+relay.colab_alive = lambda u, k: False
+
+
+def fake_launch_stale(exe):
+    launches.append(exe)
+    os.makedirs(stale_dir, exist_ok=True)
+    json.dump(notebook(
+        'COLAB_QWEN_URL=https://old-dead-one.trycloudflare.com/v1`n'
+        'COLAB_QWEN_KEY=sk-OLDOLDOLDOLDOLDOLD`n'),
+        open(os.path.join(stale_dir, "Qwen.ipynb"), "w", encoding="utf-8"))
+
+
+relay.launch_google_drive = fake_launch_stale
+st2, tried2 = relay.try_recover_drive(dead_url="https://old-dead-one.trycloudflare.com/v1")
+check("啟動後仍是舊網址回傳 still_stale", st2 == "still_stale" and tried2 is True, f"{st2}, tried={tried2}")
+
+# 10c. 啟動後資料夾始終沒出現 → 回 folder_missing，且冷卻時間內不會重複啟動
+never_dir = os.path.join(base_tmp, "Never Mounted")
+relay.NOTEBOOK = never_dir
+relay.DRIVE_WAIT = 0.15
+relay._state.update(folder_missing=False, last_drive_launch=0.0)
+launches.clear()
+relay.launch_google_drive = lambda exe: launches.append(exe)
+st3, tried3 = relay.try_recover_drive(dead_url="https://old-dead-one.trycloudflare.com/v1")
+st4, tried4 = relay.try_recover_drive(dead_url="https://old-dead-one.trycloudflare.com/v1")
+check("資料夾始終沒出現回 folder_missing 且冷卻期不重複啟動",
+      st3 == "folder_missing" and tried3 is True and st4 == "folder_missing" and tried4 is True and len(launches) == 1,
+      f"launches={len(launches)}")
+
+# 10d. 雲端硬碟已經在跑時不重複啟動
+relay._state["last_drive_launch"] = 0.0
+relay.drive_running = lambda: True
+st5, tried5 = relay.try_recover_drive(dead_url="https://old-dead-one.trycloudflare.com/v1")
+check("雲端硬碟已在執行時不重複啟動",
+      st5 == "folder_missing" and tried5 is False and len(launches) == 1,
+      f"{st5}, tried={tried5}, launches={len(launches)}")
 
 print(f"{sum(results)}/{len(results)}", "全部通過" if all(results) else "有失敗")
 sys.exit(0 if all(results) else 1)

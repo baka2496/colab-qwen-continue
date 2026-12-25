@@ -12,6 +12,7 @@ import json
 import os
 import re
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -32,6 +33,12 @@ NOTEBOOK = os.environ.get("RELAY_NOTEBOOK", _CFG.get("notebook", ""))
 COLAB_PAGE = _CFG.get("colab_page", "https://colab.research.google.com/")
 NO_BROWSER = os.environ.get("RELAY_NO_BROWSER") == "1"
 OPEN_PAGE_EVERY = 15 * 60  # 斷線時最多每 15 分鐘幫你開一次 Colab 網頁
+# 筆記本資料夾不見時（通常是 Google 雲端硬碟電腦版關掉了，G 槽消失），自動幫忙重開並等同步
+AUTO_DRIVE = os.environ.get("RELAY_AUTO_DRIVE", "0" if NO_BROWSER else "1") != "0"
+DRIVE_EXE = os.environ.get("RELAY_DRIVE_EXE", "").strip()
+DRIVE_WAIT = float(os.environ.get("RELAY_DRIVE_WAIT_SECONDS", 25))
+DRIVE_POLL = float(os.environ.get("RELAY_DRIVE_POLL_SECONDS", 1))
+DRIVE_COOLDOWN = float(os.environ.get("RELAY_DRIVE_COOLDOWN_SECONDS", 300))
 # Colab 網頁太久沒人點會被 Google 斷線（2026-12-06 實測約 2 小時，也有不到 2 小時就斷的）。
 # Colab 開著的時候，每隔這麼久跳一次 Windows 通知提醒你去點一下。設 0 就不提醒。
 REMIND_EVERY = float(os.environ.get("RELAY_REMIND_MINUTES", _CFG.get("remind_minutes", 60))) * 60
@@ -47,8 +54,10 @@ URL_RE = re.compile(r"COLAB_QWEN_URL=(https://[a-z0-9\-]+\.trycloudflare\.com/v1
 KEY_RE = re.compile(r"COLAB_QWEN_KEY=([A-Za-z0-9_\-]{16,})")
 
 _lock = threading.Lock()
+_drive_lock = threading.Lock()
 _state = {"url": None, "key": None, "mtime": None, "last_open": 0.0,
-          "since": time.time()}  # since：上次「有人碰過 Colab」的時間（Colab 剛重開、或剛提醒過）
+          "since": time.time(), "folder_missing": False,
+          "last_drive_launch": 0.0}  # since：上次「有人碰過 Colab」的時間（Colab 剛重開、或剛提醒過）
 
 
 def log(msg):
@@ -84,17 +93,40 @@ def _parse_notebook(path, mtime):
     return url, key
 
 
+def _notebook_folder():
+    """設定可以填資料夾或任一份 .ipynb；就算磁碟還沒掛載也要還原出正確的資料夾路徑。"""
+    if not NOTEBOOK:
+        return ""
+    return os.path.dirname(NOTEBOOK) if NOTEBOOK.lower().endswith(".ipynb") else NOTEBOOK
+
+
+def folder_exists():
+    folder = _notebook_folder()
+    return bool(folder) and os.path.isdir(folder)
+
+
+def folder_missing():
+    """有設定筆記本路徑，但那個資料夾目前不存在（例如 Google 雲端硬碟電腦版關掉、G 槽消失）。"""
+    folder = _notebook_folder()
+    return bool(folder) and not os.path.isdir(folder)
+
+
 def _candidates():
     """筆記本可能被改名，所以看整個資料夾（設定可以填資料夾或任一份筆記本），最近改過的排前面。"""
-    folder = NOTEBOOK if os.path.isdir(NOTEBOOK) else os.path.dirname(NOTEBOOK)
+    folder = _notebook_folder()
+    if not folder:
+        return []
     files = []
     try:
         for name in os.listdir(folder):
             if name.lower().endswith(".ipynb"):
                 p = os.path.join(folder, name)
-                files.append((os.path.getmtime(p), p))
+                try:
+                    files.append((os.path.getmtime(p), p))
+                except OSError:
+                    pass
     except OSError:
-        pass
+        return []
     files.sort(reverse=True)
     return files
 
@@ -107,6 +139,14 @@ def read_endpoint(force=False):
     with _lock:
         if force:
             _cache.clear()
+        if folder_missing():
+            if not _state["folder_missing"]:
+                _state["folder_missing"] = True
+                log(f"找不到筆記本資料夾（{_notebook_folder()}），Google 雲端硬碟電腦版可能沒開")
+            return _state["url"], _state["key"]
+        if _state["folder_missing"]:
+            _state["folder_missing"] = False
+            log(f"筆記本資料夾已恢復：{_notebook_folder()}")
         for mtime, path in _candidates():
             url, key = _parse_notebook(path, mtime)
             if url and key:
@@ -117,6 +157,120 @@ def read_endpoint(force=False):
                 _state["url"], _state["key"] = url, key
                 break
         return _state["url"], _state["key"]
+
+
+def find_google_drive():
+    """找出 Google 雲端硬碟電腦版（GoogleDriveFS.exe）的執行檔路徑。"""
+    if DRIVE_EXE:
+        return DRIVE_EXE if os.path.isfile(DRIVE_EXE) else None
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{6BBAE539-2232-434A-A4E5-9A33560C6283}",
+        ) as k:
+            exe, _ = winreg.QueryValueEx(k, "InstallLocation")
+            if exe and exe.lower().endswith("googledrivefs.exe") and os.path.isfile(exe):
+                return exe
+    except OSError:
+        pass
+    base = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Google", "Drive File Stream")
+    try:
+        subs = sorted(
+            (os.path.getmtime(os.path.join(base, d)), os.path.join(base, d, "GoogleDriveFS.exe"))
+            for d in os.listdir(base)
+        )
+        for _, exe in reversed(subs):
+            if os.path.isfile(exe):
+                return exe
+    except OSError:
+        pass
+    return None
+
+
+def drive_running():
+    """檢查 Google 雲端硬碟電腦版是不是已經在背景執行。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        out = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq GoogleDriveFS.exe", "/NH"],
+            capture_output=True, text=True, timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+        return "googledrivefs.exe" in out.lower()
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def launch_google_drive(exe):
+    """啟動 Google 雲端硬碟電腦版（不開黑窗、獨立於轉接站之外）。"""
+    if sys.platform == "win32":
+        os.startfile(exe)
+    else:
+        subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def try_recover_drive(dead_url=None):
+    """筆記本資料夾不見時，嘗試自動啟動 Google 雲端硬碟並等它掛載與同步新網址。
+
+    回傳 (status, tried_launch)：
+    - "recovered"：資料夾恢復且讀到可用的 Colab 網址
+    - "folder_ok"：資料夾其實已經恢復（但裡面還沒有可用的新網址）
+    - "still_stale"：剛啟動雲端硬碟、資料夾出現了，但等完仍沒讀到可用的新網址
+    - "folder_missing"：資料夾還是找不到
+    """
+    with _drive_lock:
+        if not folder_missing():
+            u, k = read_endpoint(force=True)
+            if u and (u != dead_url or colab_alive(u, k)):
+                return "recovered", False
+            return "folder_ok", False
+
+        folder = _notebook_folder()
+        if not AUTO_DRIVE:
+            read_endpoint()
+            return "folder_missing", False
+        if drive_running():
+            log(f"找不到筆記本資料夾（{folder}），但 Google 雲端硬碟已在執行，不重複啟動")
+            return "folder_missing", False
+        now = time.time()
+        if _state["last_drive_launch"] and now - _state["last_drive_launch"] < DRIVE_COOLDOWN:
+            return "folder_missing", True
+        exe = find_google_drive()
+        if not exe:
+            log(f"找不到筆記本資料夾（{folder}），且找不到 Google 雲端硬碟執行檔")
+            return "folder_missing", False
+
+        _state["last_drive_launch"] = now
+        try:
+            launch_google_drive(exe)
+        except OSError as e:
+            log(f"自動啟動 Google 雲端硬碟失敗：{e}")
+            return "folder_missing", False
+        log(f"找不到筆記本資料夾（{folder}），已自動啟動 Google 雲端硬碟，等待同步（最多 {DRIVE_WAIT:g} 秒）…")
+
+        deadline = time.time() + DRIVE_WAIT
+        checked_dead = {dead_url} if dead_url else set()
+        while True:
+            if not folder_missing():
+                u, k = read_endpoint(force=True)
+                if u and u not in checked_dead:
+                    if colab_alive(u, k):
+                        log(f"Google 雲端硬碟已恢復並連上新網址：{urlsplit(u).hostname}")
+                        return "recovered", True
+                    checked_dead.add(u)
+            if time.time() >= deadline:
+                break
+            time.sleep(min(DRIVE_POLL, max(0.0, deadline - time.time())))
+
+        if folder_missing():
+            log(f"已啟動 Google 雲端硬碟，但等了 {DRIVE_WAIT:g} 秒仍找不到資料夾（{folder}）")
+            return "folder_missing", True
+        log(f"Google 雲端硬碟已恢復，但等了 {DRIVE_WAIT:g} 秒仍沒讀到可用的新網址")
+        return "still_stale", True
 
 
 def add_extra(body):
@@ -219,7 +373,13 @@ def status_text():
     url, _ = read_endpoint()
     alive = _state.get("alive")
     colab = "開著" if alive else ("連不上" if alive is False else "還沒確認") if url else "還沒開過"
-    return f"Colab：{colab}\n提醒：{'開' if reminders_on() else '關'}（每 {REMIND_EVERY / 60:g} 分鐘）"
+    lines = [
+        f"Colab：{colab}",
+        f"提醒：{'開' if reminders_on() else '關'}（每 {REMIND_EVERY / 60:g} 分鐘）",
+    ]
+    if folder_missing():
+        lines.append(f"注意：找不到雲端硬碟資料夾（{_notebook_folder()}），Google 雲端硬碟電腦版可能沒開")
+    return "\n".join(lines)
 
 
 def tg_handle(msg):
@@ -304,9 +464,22 @@ def remind_tick(now):
     if url and (due or now - _probe["last"] >= PROBE_EVERY):
         _probe["last"] = now
         before, alive = _state.get("alive"), colab_alive(url, key)
+        if before is True and not alive and folder_missing():
+            # 筆記本資料夾不見時先嘗試恢復雲端硬碟，避免 Colab 其實只是換新網址卻誤報斷線
+            st, _ = try_recover_drive(dead_url=url)
+            if st == "recovered":
+                url, key = read_endpoint(force=True)
+                alive = True
         _state["alive"] = alive
         if reminders_on() and before is True and not alive:
-            notify("Colab 斷線了", "要繼續用的話，回電腦打開 Colab，按「重新連線」→「全部執行」，約 7 分鐘後就能用。\n" + COLAB_PAGE)
+            if folder_missing():
+                notify(
+                    "找不到雲端硬碟資料夾",
+                    f"連不上舊的 Colab 網址，而且找不到 {_notebook_folder()}，"
+                    "可能是 Google 雲端硬碟電腦版關掉了（不一定是 Colab 斷線）。回電腦打開 Google 雲端硬碟即可恢復同步。",
+                )
+            else:
+                notify("Colab 斷線了", "要繼續用的話，回電腦打開 Colab，按「重新連線」→「全部執行」，約 7 分鐘後就能用。\n" + COLAB_PAGE)
         elif before is False and alive:
             # 2026-12-21 使用者說不要「Colab 好了」這個通知：恢復時只記紀錄，不跳視窗、不傳手機
             log("Colab 重新連上了（不通知）")
@@ -345,9 +518,26 @@ class Handler(BaseHTTPRequestHandler):
     def _offline(self, why):
         open_colab_page()
         self._send_json(503, {"error": {
-            "message": "Colab 斷線了（" + why + "）。已幫你打開 Colab 網頁：按「重新連線」，"
+            "message": "Colab 斷線了（" + why + "）。如果 Colab 其實開著，請在 Colab 按 Ctrl+S 存檔"
+                       "並確認 Google 雲端硬碟有在同步；否則已幫你打開 Colab 網頁：按「重新連線」，"
                        "再按「全部執行」，等大約 5～8 分鐘後重送訊息即可，設定不用改。",
             "type": "colab_offline"}})
+
+    def _drive_missing(self, tried):
+        folder = _notebook_folder()
+        hint = ("已嘗試自動啟動但還沒出現，請手動打開「Google 雲端硬碟」電腦版並確認登入狀態，"
+                if tried else "請打開「Google 雲端硬碟」電腦版，")
+        self._send_json(503, {"error": {
+            "message": f"找不到雲端硬碟的筆記本資料夾（{folder}），這不是 Colab 斷線，"
+                       f"是 Google 雲端硬碟電腦版沒開（或還沒掛載）。{hint}等資料夾出現後再重送訊息。",
+            "type": "drive_missing"}})
+
+    def _drive_restarted_stale(self, why):
+        self._send_json(503, {"error": {
+            "message": f"Google 雲端硬碟剛重新啟動，但筆記本裡還是舊的網址（{why}）。"
+                       "可能雲端硬碟還在同步，請等 10～20 秒再重送；若還是不行，請確認 Colab 是否已斷線，"
+                       "或在 Colab 網頁按 Ctrl+S 存檔。",
+            "type": "drive_syncing"}})
 
     def _forward(self, url, key, body):
         u = urlsplit(url)
@@ -373,7 +563,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(200, {"remind": reminders_on(), "every_minutes": REMIND_EVERY / 60})
         if self.path == "/status":
             url, _ = read_endpoint()
-            return self._send_json(200, {"colab_host": urlsplit(url).hostname if url else None})
+            return self._send_json(200, {
+                "colab_host": urlsplit(url).hostname if url else None,
+                "notebook_folder_ok": folder_exists(),
+            })
         if not self.path.startswith("/v1"):
             return self._send_json(404, {"error": {"message": "只轉接 /v1"}})
         n = int(self.headers.get("Content-Length") or 0)
@@ -386,12 +579,25 @@ class Handler(BaseHTTPRequestHandler):
         for attempt in range(2):
             url, key = read_endpoint(force=attempt > 0)
             if not url:
+                if attempt == 0 and folder_missing():
+                    st, tried = try_recover_drive(dead_url=None)
+                    if st == "folder_missing":
+                        return self._drive_missing(tried)
+                    if st == "still_stale":
+                        return self._drive_restarted_stale("筆記本裡還沒有 Colab 網址")
+                    continue
                 break
             try:
                 conn, resp = self._forward(url, key, body)
             except OSError as e:  # 網址失效、DNS 查不到、連不上
                 why, resp = f"連不上 {urlsplit(url).hostname}", None
                 log(f"{why}：{e}")
+                if attempt == 0 and folder_missing():
+                    st, tried = try_recover_drive(dead_url=url)
+                    if st == "folder_missing":
+                        return self._drive_missing(tried)
+                    if st == "still_stale":
+                        return self._drive_restarted_stale(why)
                 continue
             if resp.status in (401, 502, 503, 530):  # 密碼換了或通道關了 → 重讀一次
                 why = f"Colab 回應 {resp.status}"
@@ -399,6 +605,12 @@ class Handler(BaseHTTPRequestHandler):
                     resp.read()
                     conn.close()
                     resp = None
+                    if folder_missing():
+                        st, tried = try_recover_drive(dead_url=url)
+                        if st == "folder_missing":
+                            return self._drive_missing(tried)
+                        if st == "still_stale":
+                            return self._drive_restarted_stale(why)
                     continue
             break
         if resp is not None and resp.status in (401, 502, 503, 530):  # 重讀後還是一樣 → Colab 真的關了
