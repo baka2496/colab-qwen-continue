@@ -125,6 +125,7 @@ finally:
 
 # 8. 自動附加的設定（關掉長時間思考）：沒寫的補上、請求自己寫的不蓋掉、不是 JSON 不動
 os.environ["RELAY_EXTRA_BODY"] = '{"think": false}'
+os.environ["RELAY_LOG"] = env["RELAY_LOG"]  # 不弄髒正式的 relay.log
 sys.path.insert(0, HERE)
 import relay  # noqa: E402
 a = json.loads(relay.add_extra(b'{"model":"x","messages":[]}'))
